@@ -11,12 +11,14 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
+import { WwiLogo } from '../common/WwiLogo'
 import { getInitials } from '../../lib/utils'
+import { hasModuleAccess } from '../../lib/permissions'
 import { collection, query, where, onSnapshot, updateDoc, doc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 
 export function Navbar({ onToggleMobileNav, title }) {
-  const { user, userProfile, role, organization, logout, isStaff } = useAuth()
+  const { user, userProfile, role, organization, logout, isStaff, impersonator, exitImpersonation } = useAuth()
   const navigate = useNavigate()
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [showNotificationMenu, setShowNotificationMenu] = useState(false)
@@ -58,15 +60,38 @@ export function Navbar({ onToggleMobileNav, title }) {
     navigate('/login')
   }
 
-  const roleLabel = {
-    super_admin: 'Super Admin',
-    admin: 'Administrator',
-    team_member: 'Team Member',
-    client: 'Client Portal',
-  }[role] || 'User'
+  const roleLabel =
+    userProfile?.designation ||
+    {
+      super_admin: 'Super Admin',
+      admin: 'Administrator',
+      team_member: 'Team Member',
+      client: 'Client Portal',
+    }[role] ||
+    'User'
 
   return (
-    <header className="h-14 bg-white border-b border-wwi-border px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+    <>
+      {impersonator && (
+        <div className="bg-neutral-900 text-white px-4 py-1.5 text-xs flex items-center justify-between border-b border-neutral-800">
+          <span>
+            Viewing portal as <strong>{userProfile?.displayName || userProfile?.name || user?.email}</strong> ({role.replace('_', ' ')})
+          </span>
+          {impersonator.user && (
+            <button
+              type="button"
+              onClick={() => {
+                exitImpersonation()
+                navigate('/admin/team')
+              }}
+              className="px-2.5 py-0.5 rounded bg-white text-neutral-900 font-semibold hover:bg-neutral-200 transition text-[11px]"
+            >
+              Return to Main Admin
+            </button>
+          )}
+        </div>
+      )}
+      <header className="h-14 bg-white border-b border-wwi-border px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -76,6 +101,10 @@ export function Navbar({ onToggleMobileNav, title }) {
         >
           <Menu className="w-5 h-5" />
         </button>
+
+        <div className="lg:hidden">
+          <WwiLogo size="xs" showWordmark={false} />
+        </div>
 
         <div className="hidden sm:flex items-center gap-2">
           <span className="text-xs font-semibold text-wwi-text tracking-tight uppercase">
@@ -184,7 +213,7 @@ export function Navbar({ onToggleMobileNav, title }) {
                 </Link>
               )}
 
-              {isStaff && (
+              {isStaff && hasModuleAccess(userProfile, 'settings') && (
                 <Link
                   to="/admin/settings"
                   onClick={() => setShowProfileMenu(false)}
@@ -210,5 +239,6 @@ export function Navbar({ onToggleMobileNav, title }) {
         </div>
       </div>
     </header>
+    </>
   )
 }

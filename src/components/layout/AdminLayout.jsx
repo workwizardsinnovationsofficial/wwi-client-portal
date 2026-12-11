@@ -1,13 +1,30 @@
 import React, { useState } from 'react'
-import { Outlet, Navigate } from 'react-router-dom'
+import { Outlet, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { Sidebar } from './Sidebar'
 import { Navbar } from './Navbar'
-import { Skeleton } from '../common/LoadingSkeleton'
+import { hasModuleAccess, getFirstPermittedAdminPath } from '../../lib/permissions'
+
+function getModuleKeyFromPath(pathname) {
+  if (pathname === '/admin' || pathname === '/admin/') return 'dashboard'
+  if (pathname.startsWith('/admin/clients')) return 'clients'
+  if (pathname.startsWith('/admin/projects')) return 'projects'
+  if (pathname.startsWith('/admin/contracts')) return 'contracts'
+  if (pathname.startsWith('/admin/invoices')) return 'invoices'
+  if (pathname.startsWith('/admin/deliverables')) return 'deliverables'
+  if (pathname.startsWith('/admin/meetings')) return 'meetings'
+  if (pathname.startsWith('/admin/messages')) return 'messages'
+  if (pathname.startsWith('/admin/support')) return 'support'
+  if (pathname.startsWith('/admin/team')) return 'team'
+  if (pathname.startsWith('/admin/activity')) return 'activity'
+  if (pathname.startsWith('/admin/settings')) return 'settings'
+  return 'dashboard'
+}
 
 export function AdminLayout() {
-  const { user, loading, isStaff } = useAuth()
+  const { user, userProfile, loading, isStaff } = useAuth()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const location = useLocation()
 
   if (loading) {
     return (
@@ -26,6 +43,15 @@ export function AdminLayout() {
 
   if (!isStaff) {
     return <Navigate to="/portal" replace />
+  }
+
+  const activeModule = getModuleKeyFromPath(location.pathname)
+  if (!hasModuleAccess(userProfile, activeModule)) {
+    const fallbackPath = getFirstPermittedAdminPath(userProfile)
+    if (fallbackPath !== location.pathname) {
+      return <Navigate to={fallbackPath} replace />
+    }
+    return <Navigate to="/access-denied" replace />
   }
 
   return (

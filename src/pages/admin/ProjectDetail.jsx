@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   doc,
-  getDoc,
   updateDoc,
   collection,
   query,
@@ -21,28 +20,38 @@ import { Select } from '../../components/common/Select'
 import { Modal } from '../../components/common/Modal'
 import { formatDateKolkata } from '../../lib/utils'
 import { useToast } from '../../context/ToastContext'
+import { useAuth } from '../../context/AuthContext'
 import {
-  FolderKanban,
   CheckCircle2,
-  Clock,
   Plus,
   Save,
   MessageSquare,
   FileBox,
   Trash2,
-  AlertCircle,
   Eye,
   Lock,
   Sliders,
+  ClipboardList,
+  Users,
 } from 'lucide-react'
+
+const HEALTH_BADGES = {
+  on_track: { label: 'On Track', variant: 'success' },
+  at_risk: { label: 'At Risk', variant: 'warning' },
+  delayed: { label: 'Delayed', variant: 'danger' },
+  completed: { label: 'Completed', variant: 'success' },
+}
 
 export function ProjectDetail() {
   const { projectId } = useParams()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [project, setProject] = useState(null)
   const [milestones, setMilestones] = useState([])
   const [deliverables, setDeliverables] = useState([])
+  const [updates, setUpdates] = useState([])
+  const [staffMembers, setStaffMembers] = useState([])
   const [loading, setLoading] = useState(true)
 
   // Status & notes states
@@ -52,18 +61,108 @@ export function ProjectDetail() {
   const [nextActions, setNextActions] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
 
+  // Team assignment state
+  const [selectedLeadId, setSelectedLeadId] = useState('')
+  const [selectedMemberIds, setSelectedMemberIds] = useState([])
+  const [savingTeam, setSavingTeam] = useState(false)
+
   // Project progress modal state
   const [progressModalOpen, setProgressModalOpen] = useState(false)
   const [progressForm, setProgressForm] = useState({
     completionPercentage: 0,
     status: 'in_progress',
+    healthStatus: 'on_track',
   })
   const [updatingProgress, setUpdatingProgress] = useState(false)
+
+  // Detailed Project Update Modal
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [updateFilter, setUpdateFilter] = useState('all')
+  const [submittingUpdate, setSubmittingUpdate] = useState(false)
+  const [updateForm, setUpdateForm] = useState({
+    sprintOrPhase: '',
+    healthStatus: 'on_track',
+    completionPercentage: 0,
+    summary: '',
+    completedWork: '',
+    inProgressWork: '',
+    upcomingWork: '',
+    blockers: '',
+    blockerOwner: 'none',
+    visibility: 'client_visible',
+  })
+
+  // Milestone modal state
+  const [milestoneModalOpen, setMilestoneModalOpen] = useState(false)
+  const [newMilestone, setNewMilestone] = useState({
+    title: '',
+    description: '',
+    plannedDate: '',
+  })
+
+  useEffect(() => {
+    const unsubProject = onSnapshot(doc(db, 'projects', projectId), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data()
+        setProject({ id: snap.id, ...data })
+        setClientNotes(data.clientNotes || '')
+        setInternalNotes(data.internalNotes || '')
+        setBlockers(data.blockers || '')
+        setNextActions(data.nextActions || '')
+        setSelectedLeadId(data.projectOwnerId || '')
+        setSelectedMemberIds(Array.isArray(data.authorizedMemberIds) ? data.authorizedMemberIds : [])
+      }
+      setLoading(false)
+    })
+
+    const qMilestones = query(collection(db, 'milestones'), where('projectId', '==', projectId))
+    const unsubMilestones = onSnapshot(qMilestones, (snap) => {
+      const list = []
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      list.sort((a, b) => (a.plannedDate || '').localeCompare(b.plannedDate || ''))
+      setMilestones(list)
+    })
+
+    const qDeliverables = query(collection(db, 'deliverables'), where('projectId', '==', projectId))
+    const unsubDeliverables = onSnapshot(qDeliverables, (snap) => {
+      const list = []
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      setDeliverables(list)
+    })
+
+    const qUpdates = query(collection(db, 'projectUpdates'), where('projectId', '==', projectId))
+    const unsubUpdates = onSnapshot(qUpdates, (snap) => {
+      const list = []
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      setUpdates(list)
+    })
+
+    const unsubStaff = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = []
+      snap.forEach((d) => {
+        const u = d.data()
+        if (['super_admin', 'admin', 'team_member'].includes(u.role) || u.isStaff) {
+          list.push({ id: d.id, ...u })
+        }
+      })
+      setStaffMembers(list)
+    })
+
+    return () => {
+      unsubProject()
+      unsubMilestones()
+      unsubDeliverables()
+      unsubUpdates()
+      unsubStaff()
+    }
+  }, [projectId])
 
   const handleOpenProgressModal = () => {
     setProgressForm({
       completionPercentage: project?.completionPercentage || 0,
       status: project?.status || 'in_progress',
+      healthStatus: project?.healthStatus || 'on_track',
     })
     setProgressModalOpen(true)
   }
@@ -78,6 +177,7 @@ export function ProjectDetail() {
       await updateDoc(doc(db, 'projects', projectId), {
         completionPercentage: percentage,
         status: newStatus,
+        healthStatus: percentage === 100 ? 'completed' : progressForm.healthStatus,
         updatedAt: new Date().toISOString(),
       })
       showSuccess(`Project progress updated to ${percentage}%`)
@@ -89,51 +189,91 @@ export function ProjectDetail() {
     }
   }
 
-  // Milestone modal state
-  const [milestoneModalOpen, setMilestoneModalOpen] = useState(false)
-  const [newMilestone, setNewMilestone] = useState({
-    title: '',
-    description: '',
-    plannedDate: '',
-  })
-
-  useEffect(() => {
-    // 1. Fetch project document
-    const unsubProject = onSnapshot(doc(db, 'projects', projectId), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data()
-        setProject({ id: snap.id, ...data })
-        setClientNotes(data.clientNotes || '')
-        setInternalNotes(data.internalNotes || '')
-        setBlockers(data.blockers || '')
-        setNextActions(data.nextActions || '')
-      }
-      setLoading(false)
+  const handleOpenUpdateModal = () => {
+    setUpdateForm({
+      sprintOrPhase: '',
+      healthStatus: project?.healthStatus || 'on_track',
+      completionPercentage: project?.completionPercentage || 0,
+      summary: '',
+      completedWork: '',
+      inProgressWork: '',
+      upcomingWork: project?.nextActions || '',
+      blockers: project?.blockers || '',
+      blockerOwner: 'none',
+      visibility: 'client_visible',
     })
+    setUpdateModalOpen(true)
+  }
 
-    // 2. Fetch milestones for this project
-    const qMilestones = query(collection(db, 'milestones'), where('projectId', '==', projectId))
-    const unsubMilestones = onSnapshot(qMilestones, (snap) => {
-      const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
-      list.sort((a, b) => (a.plannedDate || '').localeCompare(b.plannedDate || ''))
-      setMilestones(list)
-    })
-
-    // 3. Fetch deliverables for this project
-    const qDeliverables = query(collection(db, 'deliverables'), where('projectId', '==', projectId))
-    const unsubDeliverables = onSnapshot(qDeliverables, (snap) => {
-      const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
-      setDeliverables(list)
-    })
-
-    return () => {
-      unsubProject()
-      unsubMilestones()
-      unsubDeliverables()
+  const handlePublishUpdate = async (e) => {
+    e.preventDefault()
+    if (!updateForm.summary.trim()) {
+      showError('Please provide an executive summary for this update.')
+      return
     }
-  }, [projectId])
+    setSubmittingUpdate(true)
+
+    try {
+      const nowIso = new Date().toISOString()
+      const percentage = Math.min(100, Math.max(0, Number(updateForm.completionPercentage) || 0))
+      const authorName = userProfile?.displayName || userProfile?.name || user?.email || 'WWI Engineer'
+      const authorDesignation = userProfile?.designation || userProfile?.title || userProfile?.role || 'Engineering'
+
+      await addDoc(collection(db, 'projectUpdates'), {
+        projectId,
+        projectName: project?.name || '',
+        organizationId: project?.organizationId || null,
+        organizationName: project?.organizationName || '',
+        sprintOrPhase: updateForm.sprintOrPhase.trim() || 'Sprint Update',
+        healthStatus: percentage === 100 ? 'completed' : updateForm.healthStatus,
+        completionPercentage: percentage,
+        summary: updateForm.summary.trim(),
+        completedWork: updateForm.completedWork.trim(),
+        inProgressWork: updateForm.inProgressWork.trim(),
+        upcomingWork: updateForm.upcomingWork.trim(),
+        blockers: updateForm.blockers.trim(),
+        blockerOwner: updateForm.blockerOwner,
+        visibility: updateForm.visibility,
+        authorUid: user?.uid || 'wwi-admin',
+        authorName,
+        authorDesignation,
+        createdAt: nowIso,
+      })
+
+      const projectSync = {
+        completionPercentage: percentage,
+        healthStatus: percentage === 100 ? 'completed' : updateForm.healthStatus,
+        status: percentage === 100 ? 'completed' : project?.status === 'planning' && percentage > 0 ? 'in_progress' : project?.status,
+        lastUpdateAt: nowIso,
+        updatedAt: nowIso,
+      }
+
+      if (updateForm.visibility === 'client_visible') {
+        projectSync.clientNotes = updateForm.summary.trim()
+        if (updateForm.upcomingWork.trim()) projectSync.nextActions = updateForm.upcomingWork.trim()
+        if (updateForm.blockers.trim()) projectSync.blockers = updateForm.blockers.trim()
+      }
+
+      await updateDoc(doc(db, 'projects', projectId), projectSync)
+
+      showSuccess('Detailed project update published.')
+      setUpdateModalOpen(false)
+    } catch (err) {
+      showError(err.message || 'Failed to publish update')
+    } finally {
+      setSubmittingUpdate(false)
+    }
+  }
+
+  const handleDeleteUpdate = async (updateId) => {
+    if (!window.confirm('Delete this project update entry?')) return
+    try {
+      await deleteDoc(doc(db, 'projectUpdates', updateId))
+      showSuccess('Update deleted.')
+    } catch (err) {
+      showError(err.message)
+    }
+  }
 
   const handleSaveNotes = async () => {
     setSavingNotes(true)
@@ -150,6 +290,30 @@ export function ProjectDetail() {
       showError(err.message || 'Failed to update notes')
     } finally {
       setSavingNotes(false)
+    }
+  }
+
+  const handleSaveProjectTeam = async () => {
+    setSavingTeam(true)
+    try {
+      const lead = staffMembers.find((s) => s.id === selectedLeadId)
+      const teamNames = staffMembers
+        .filter((s) => selectedMemberIds.includes(s.id) || s.id === selectedLeadId)
+        .map((s) => s.displayName || s.name || s.email)
+      const memberIds = Array.from(new Set([...selectedMemberIds, ...(selectedLeadId ? [selectedLeadId] : [])]))
+
+      await updateDoc(doc(db, 'projects', projectId), {
+        projectOwnerId: lead?.id || null,
+        projectOwner: lead ? (lead.displayName || lead.name || lead.email) : (project?.projectOwner || ''),
+        authorizedMemberIds: memberIds,
+        authorizedTeam: teamNames,
+        updatedAt: new Date().toISOString(),
+      })
+      showSuccess('Project team assignments saved.')
+    } catch (err) {
+      showError(err.message || 'Failed to update project team')
+    } finally {
+      setSavingTeam(false)
     }
   }
 
@@ -187,7 +351,6 @@ export function ProjectDetail() {
         updatedAt: new Date().toISOString(),
       })
 
-      // Recalculate project overall percentage
       const otherCompleted = milestones.filter((item) => item.id !== m.id && item.status === 'completed').length
       const totalMilestones = milestones.length
       const newTotalCompleted = otherCompleted + (isCompleted ? 0 : 1)
@@ -224,40 +387,149 @@ export function ProjectDetail() {
     )
   }
 
+  const filteredUpdates = updates.filter(
+    (u) => updateFilter === 'all' || u.visibility === updateFilter
+  )
+  const healthBadge = HEALTH_BADGES[project.healthStatus || 'on_track'] || HEALTH_BADGES.on_track
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={project.name}
-        description={`${project.code || 'PRJ'} • Client: ${project.organizationName} • Target: ${project.targetCompletionDate || 'TBD'}`}
+        description={`${project.code || 'PRJ'} • Client: ${project.organizationName} • Lead: ${project.projectOwner || 'Unassigned'} • Target: ${project.targetCompletionDate || 'TBD'}`}
         breadcrumbs={[
           { label: 'Projects', to: '/admin/projects' },
           { label: project.name },
         ]}
         badge={
-          <Badge variant={project.status === 'completed' ? 'success' : 'neutral'}>
-            {project.status?.toUpperCase()}
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            <Badge variant={project.status === 'completed' ? 'success' : 'neutral'}>
+              {project.status?.toUpperCase()}
+            </Badge>
+            <Badge variant={healthBadge.variant}>{healthBadge.label}</Badge>
+          </div>
         }
         actions={
           <div className="flex items-center gap-2">
-            <Link to="/admin/messages">
+            <Button variant="primary" size="sm" icon={ClipboardList} onClick={handleOpenUpdateModal}>
+              Post Detailed Update
+            </Button>
+            <Link to={`/admin/messages?projectId=${projectId}`}>
               <Button variant="secondary" size="sm" icon={MessageSquare}>
-                Open Project Chat
+                Project Chat
               </Button>
             </Link>
             <Link to="/admin/deliverables">
-              <Button variant="primary" size="sm" icon={FileBox}>
-                Manage Files
+              <Button variant="outline" size="sm" icon={FileBox}>
+                Files ({deliverables.length})
               </Button>
             </Link>
           </div>
         }
       />
 
-      {/* Progress & Milestone Overview */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Milestones Roadmap */}
+        {/* Left 2 Cols: Detailed Updates Timeline + Milestones */}
         <div className="lg:col-span-2 space-y-6">
+          {/* Detailed Structured Project Updates Timeline */}
+          <Card
+            title={`Detailed Project Updates (${filteredUpdates.length})`}
+            subtitle="Structured sprint progress, completed tasks, work in progress, blockers, and next steps"
+            action={
+              <div className="flex items-center gap-2">
+                <select
+                  value={updateFilter}
+                  onChange={(e) => setUpdateFilter(e.target.value)}
+                  className="bg-white border border-wwi-border rounded px-2 py-1 text-[11px] text-wwi-text focus:outline-none"
+                >
+                  <option value="all">All Updates</option>
+                  <option value="client_visible">Client Visible</option>
+                  <option value="internal">Internal Only</option>
+                </select>
+                <Button variant="primary" size="xs" icon={Plus} onClick={handleOpenUpdateModal}>
+                  New Update
+                </Button>
+              </div>
+            }
+            noPadding
+          >
+            <div className="divide-y divide-wwi-border">
+              {filteredUpdates.map((upd) => {
+                const hb = HEALTH_BADGES[upd.healthStatus || 'on_track'] || HEALTH_BADGES.on_track
+                return (
+                  <div key={upd.id} className="p-4 space-y-3 hover:bg-neutral-50/50 transition">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-wwi-text">{upd.sprintOrPhase}</span>
+                          <Badge variant={hb.variant} size="xs">{hb.label}</Badge>
+                          <Badge variant={upd.visibility === 'client_visible' ? 'success' : 'neutral'} size="xs">
+                            {upd.visibility === 'client_visible' ? 'Client Visible' : 'Internal Only'}
+                          </Badge>
+                          <span className="text-[11px] font-mono font-semibold text-wwi-dark">
+                            {upd.completionPercentage}% complete
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-wwi-muted mt-0.5">
+                          By {upd.authorName} ({upd.authorDesignation}) • {formatDateKolkata(upd.createdAt, 'dd MMM yyyy, hh:mm a')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUpdate(upd.id)}
+                        className="text-neutral-400 hover:text-red-600 p-1"
+                        title="Delete update"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <p className="text-xs text-wwi-text leading-relaxed bg-wwi-surface/70 p-2.5 rounded border border-wwi-border">
+                      {upd.summary}
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                      {upd.completedWork && (
+                        <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/40">
+                          <div className="font-semibold text-emerald-900 mb-1">Completed</div>
+                          <div className="text-emerald-950 whitespace-pre-wrap">{upd.completedWork}</div>
+                        </div>
+                      )}
+                      {upd.inProgressWork && (
+                        <div className="p-2.5 rounded border border-blue-200 bg-blue-50/40">
+                          <div className="font-semibold text-blue-900 mb-1">In Progress</div>
+                          <div className="text-blue-950 whitespace-pre-wrap">{upd.inProgressWork}</div>
+                        </div>
+                      )}
+                      {upd.upcomingWork && (
+                        <div className="p-2.5 rounded border border-neutral-200 bg-neutral-50">
+                          <div className="font-semibold text-wwi-text mb-1">Upcoming / Next</div>
+                          <div className="text-neutral-700 whitespace-pre-wrap">{upd.upcomingWork}</div>
+                        </div>
+                      )}
+                    </div>
+
+                    {upd.blockers && upd.blockers.toLowerCase() !== 'none' && (
+                      <div className="p-2.5 rounded border border-amber-200 bg-amber-50/60 text-[11px] text-amber-950">
+                        <span className="font-semibold">
+                          Blocker {upd.blockerOwner && upd.blockerOwner !== 'none' ? `(${upd.blockerOwner.toUpperCase()} Action)` : ''}:{' '}
+                        </span>
+                        {upd.blockers}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {filteredUpdates.length === 0 && (
+                <div className="p-8 text-center text-xs text-wwi-muted">
+                  No detailed project updates posted yet. Click <strong>New Update</strong> to publish structured progress.
+                </div>
+              )}
+            </div>
+          </Card>
+
+          {/* Milestones Roadmap */}
           <Card
             title={`Project Milestones (${milestones.filter((m) => m.status === 'completed').length}/${milestones.length})`}
             subtitle="Completion dictates overall project progress"
@@ -273,7 +545,6 @@ export function ProjectDetail() {
             }
             noPadding
           >
-            {/* Progress bar */}
             <div className="px-5 py-3 bg-wwi-surface border-b border-wwi-border flex items-center justify-between">
               <span className="text-xs font-semibold text-wwi-text">Overall Milestone Completion:</span>
               <div className="flex items-center gap-3">
@@ -284,12 +555,7 @@ export function ProjectDetail() {
                   />
                 </div>
                 <span className="text-xs font-bold font-mono">{project.completionPercentage || 0}%</span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  icon={Sliders}
-                  onClick={handleOpenProgressModal}
-                >
+                <Button variant="outline" size="xs" icon={Sliders} onClick={handleOpenProgressModal}>
                   Update
                 </Button>
               </div>
@@ -351,7 +617,6 @@ export function ProjectDetail() {
             </div>
           </Card>
 
-          {/* Blockers & Next Actions */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Card title="Current Blockers">
               <textarea
@@ -375,10 +640,68 @@ export function ProjectDetail() {
           </div>
         </div>
 
-        {/* Right Col: Client-Visible Notes vs Internal Notes */}
+        {/* Right Col: Project Team Assignment & Notes */}
         <div className="space-y-6">
+          {/* Assigned WWI Team Members */}
           <Card
-            title="Client-Visible Updates"
+            title="Assigned Project Team"
+            subtitle="Lead & authorized team members"
+          >
+            {staffMembers.length === 0 ? (
+              <div className="text-xs text-wwi-muted">
+                Lead: <strong>{project.projectOwner || 'Unassigned'}</strong>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <Select
+                  label="Project Lead"
+                  disabled={!isExecutive}
+                  value={selectedLeadId}
+                  onChange={(e) => setSelectedLeadId(e.target.value)}
+                  options={[
+                    { value: '', label: 'Select Project Lead' },
+                    ...staffMembers.map((s) => ({
+                      value: s.id,
+                      label: `${s.displayName || s.name || s.email} (${s.designation || s.title || s.role})`,
+                    })),
+                  ]}
+                />
+
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-wwi-text block">Assigned Team Members</span>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto border border-wwi-border rounded p-2 bg-neutral-50">
+                    {staffMembers.map((s) => (
+                      <label key={s.id} className="flex items-center gap-2 text-xs text-wwi-text cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!isExecutive}
+                          checked={selectedMemberIds.includes(s.id) || s.id === selectedLeadId}
+                          onChange={() => {
+                            setSelectedMemberIds((prev) =>
+                              prev.includes(s.id) ? prev.filter((id) => id !== s.id) : [...prev, s.id]
+                            )
+                          }}
+                          className="rounded border-wwi-border"
+                        />
+                        <span className="truncate">
+                          {s.displayName || s.name || s.email}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {isExecutive && (
+                  <Button variant="secondary" size="sm" icon={Users} loading={savingTeam} onClick={handleSaveProjectTeam} className="w-full">
+                    Save Team Assignment
+                  </Button>
+                )}
+              </div>
+            )}
+          </Card>
+
+          <Card
+            title="Client-Visible Summary"
             subtitle="Displayed directly on the client's portal dashboard"
           >
             <div className="space-y-2">
@@ -421,10 +744,137 @@ export function ProjectDetail() {
             onClick={handleSaveNotes}
             className="w-full"
           >
-            Save All Updates
+            Save All Notes
           </Button>
         </div>
       </div>
+
+      {/* Publish Detailed Project Update Modal */}
+      <Modal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        title={`Publish Detailed Update: ${project.name}`}
+        description="Structured sprint/phase progress update. Client-visible updates sync directly to the client portal."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handlePublishUpdate} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Input
+              label="Sprint / Phase"
+              required
+              placeholder="e.g. Sprint 4 — API & UAT"
+              value={updateForm.sprintOrPhase}
+              onChange={(e) => setUpdateForm({ ...updateForm, sprintOrPhase: e.target.value })}
+            />
+            <Select
+              label="Project Health"
+              value={updateForm.healthStatus}
+              onChange={(e) => setUpdateForm({ ...updateForm, healthStatus: e.target.value })}
+              options={[
+                { value: 'on_track', label: 'On Track' },
+                { value: 'at_risk', label: 'At Risk' },
+                { value: 'delayed', label: 'Delayed' },
+                { value: 'completed', label: 'Completed' },
+              ]}
+            />
+            <Input
+              label="Completion % (0-100)"
+              type="number"
+              min="0"
+              max="100"
+              required
+              value={updateForm.completionPercentage}
+              onChange={(e) => setUpdateForm({ ...updateForm, completionPercentage: Number(e.target.value) })}
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-wwi-text block mb-1">Executive Summary *</label>
+            <textarea
+              rows={2}
+              required
+              placeholder="High-level status of this sprint/phase..."
+              value={updateForm.summary}
+              onChange={(e) => setUpdateForm({ ...updateForm, summary: e.target.value })}
+              className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-wwi-text block mb-1">Completed Work</label>
+              <textarea
+                rows={3}
+                placeholder="• Auth flow completed&#10;• R2 upload pipeline tested"
+                value={updateForm.completedWork}
+                onChange={(e) => setUpdateForm({ ...updateForm, completedWork: e.target.value })}
+                className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-wwi-text block mb-1">Work Currently In Progress</label>
+              <textarea
+                rows={3}
+                placeholder="• Admin analytics charts&#10;• Payment webhook verification"
+                value={updateForm.inProgressWork}
+                onChange={(e) => setUpdateForm({ ...updateForm, inProgressWork: e.target.value })}
+                className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-wwi-text block mb-1">Upcoming Deliverables / Next Actions</label>
+            <textarea
+              rows={2}
+              placeholder="Next sprint targets and target dates..."
+              value={updateForm.upcomingWork}
+              onChange={(e) => setUpdateForm({ ...updateForm, upcomingWork: e.target.value })}
+              className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <Input
+                label="Blockers / Dependencies (Optional)"
+                placeholder="e.g. Awaiting client SSL certificate or none"
+                value={updateForm.blockers}
+                onChange={(e) => setUpdateForm({ ...updateForm, blockers: e.target.value })}
+              />
+            </div>
+            <Select
+              label="Blocker Owner"
+              value={updateForm.blockerOwner}
+              onChange={(e) => setUpdateForm({ ...updateForm, blockerOwner: e.target.value })}
+              options={[
+                { value: 'none', label: 'No Blocker' },
+                { value: 'wwi', label: 'WWI Team Action' },
+                { value: 'client', label: 'Client Action Required' },
+              ]}
+            />
+          </div>
+
+          <Select
+            label="Update Visibility"
+            value={updateForm.visibility}
+            onChange={(e) => setUpdateForm({ ...updateForm, visibility: e.target.value })}
+            options={[
+              { value: 'client_visible', label: 'Client Visible (Sync to Client Portal)' },
+              { value: 'internal', label: 'Internal WWI Team Only' },
+            ]}
+          />
+
+          <div className="pt-3 border-t border-wwi-border flex items-center justify-end gap-2">
+            <Button variant="secondary" onClick={() => setUpdateModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submittingUpdate}>
+              Publish Project Update
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Add Milestone Modal */}
       <Modal
@@ -492,18 +942,11 @@ export function ProjectDetail() {
               onChange={(e) => setProgressForm({ ...progressForm, completionPercentage: Number(e.target.value) })}
               className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-black"
             />
-            <div className="flex justify-between text-[10px] text-neutral-400 font-mono">
-              <span>0% (Not Started)</span>
-              <span>25%</span>
-              <span>50%</span>
-              <span>75%</span>
-              <span>100% (Completed)</span>
-            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
-              label="Exact Percentage (0-100)"
+              label="Exact % (0-100)"
               type="number"
               min="0"
               max="100"
@@ -521,6 +964,17 @@ export function ProjectDetail() {
                 { value: 'in_review', label: 'In Client Review / UAT' },
                 { value: 'completed', label: 'Completed & Delivered' },
                 { value: 'on_hold', label: 'On Hold' },
+              ]}
+            />
+            <Select
+              label="Health Status"
+              value={progressForm.healthStatus}
+              onChange={(e) => setProgressForm({ ...progressForm, healthStatus: e.target.value })}
+              options={[
+                { value: 'on_track', label: 'On Track' },
+                { value: 'at_risk', label: 'At Risk' },
+                { value: 'delayed', label: 'Delayed' },
+                { value: 'completed', label: 'Completed' },
               ]}
             />
           </div>

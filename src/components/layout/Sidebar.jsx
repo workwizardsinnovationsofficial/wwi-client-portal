@@ -20,44 +20,51 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { cn } from '../../lib/utils'
+import { hasModuleAccess } from '../../lib/permissions'
+import { WwiLogo } from '../common/WwiLogo'
 
 export function Sidebar({ mobile = false, onCloseMobile }) {
-  const { isStaff, role, organization } = useAuth()
+  const { isStaff, userProfile, organization } = useAuth()
 
   const adminNav = [
     {
       group: 'Overview',
       items: [
-        { label: 'Dashboard', to: '/admin', icon: LayoutDashboard },
-        { label: 'Client Organizations', to: '/admin/clients', icon: Building2 },
+        { key: 'dashboard', label: 'Dashboard', to: '/admin', icon: LayoutDashboard },
+        { key: 'clients', label: 'Client Organizations', to: '/admin/clients', icon: Building2 },
       ],
     },
     {
       group: 'Execution & Billing',
       items: [
-        { label: 'Projects', to: '/admin/projects', icon: FolderKanban },
-        { label: 'Contracts', to: '/admin/contracts', icon: FileText },
-        { label: 'Invoices & Billing', to: '/admin/invoices', icon: CreditCard },
-        { label: 'Deliverables (R2)', to: '/admin/deliverables', icon: FileBox },
+        { key: 'projects', label: 'Projects', to: '/admin/projects', icon: FolderKanban },
+        { key: 'contracts', label: 'Contracts', to: '/admin/contracts', icon: FileText },
+        { key: 'invoices', label: 'Invoices & Billing', to: '/admin/invoices', icon: CreditCard },
+        { key: 'deliverables', label: 'Deliverables (R2)', to: '/admin/deliverables', icon: FileBox },
       ],
     },
     {
       group: 'Communication',
       items: [
-        { label: 'Meetings & Calls', to: '/admin/meetings', icon: CalendarDays },
-        { label: 'Project Messages', to: '/admin/messages', icon: MessageSquare },
-        { label: 'Support Tickets', to: '/admin/support', icon: LifeBuoy },
+        { key: 'meetings', label: 'Meetings & Calls', to: '/admin/meetings', icon: CalendarDays },
+        { key: 'messages', label: 'Project Messages', to: '/admin/messages', icon: MessageSquare },
+        { key: 'support', label: 'Support Tickets', to: '/admin/support', icon: LifeBuoy },
       ],
     },
     {
       group: 'Administration',
       items: [
-        { label: 'Team Members', to: '/admin/team', icon: Users },
-        { label: 'Audit & Activity', to: '/admin/activity', icon: Activity },
-        { label: 'System Settings', to: '/admin/settings', icon: Settings },
+        { key: 'team', label: 'Team Members', to: '/admin/team', icon: Users },
+        { key: 'activity', label: 'Audit & Activity', to: '/admin/activity', icon: Activity },
+        { key: 'settings', label: 'System Settings', to: '/admin/settings', icon: Settings },
       ],
     },
   ]
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => hasModuleAccess(userProfile, item.key)),
+    }))
+    .filter((group) => group.items.length > 0)
 
   const clientNav = [
     {
@@ -95,25 +102,15 @@ export function Sidebar({ mobile = false, onCloseMobile }) {
       )}
     >
       {/* Brand Header */}
-      <div className="h-14 px-5 border-b border-wwi-border flex items-center justify-between">
+      <div className="h-14 px-4 border-b border-wwi-border flex items-center justify-between">
         <a
           href="https://wwi.org.in"
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-2.5 hover:opacity-85 transition group"
+          className="hover:opacity-85 transition group"
           title="Work Wizards Innovations Official Website (https://wwi.org.in)"
         >
-          <div className="w-6 h-6 rounded bg-wwi-dark flex items-center justify-center text-white text-xs font-bold tracking-wider group-hover:scale-105 transition-transform">
-            W
-          </div>
-          <div>
-            <div className="text-xs font-bold tracking-tight text-wwi-text uppercase group-hover:underline">
-              WWI Clienter
-            </div>
-            <div className="text-[10px] text-wwi-muted leading-tight group-hover:text-wwi-text">
-              Work Wizards Innovations
-            </div>
-          </div>
+          <WwiLogo size="sm" title="WWI Clienter" subtitle="Work Wizards Innovations" />
         </a>
         {mobile && (
           <button

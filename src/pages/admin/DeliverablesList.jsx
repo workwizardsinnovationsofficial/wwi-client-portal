@@ -15,6 +15,7 @@ import { formatDateKolkata, formatBytes } from '../../lib/utils'
 import { uploadFileToR2, getDownloadPresignedUrl, readFileAsDataUrl } from '../../lib/r2Client'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
+import { isMemberAssignedToOrg } from '../../lib/permissions'
 import {
   FileBox,
   UploadCloud,
@@ -29,11 +30,12 @@ import {
 } from 'lucide-react'
 
 export function DeliverablesList() {
-  const { user } = useAuth()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError, showWarning } = useToast()
 
   const [deliverables, setDeliverables] = useState([])
   const [organizations, setOrganizations] = useState([])
+  const [orgMap, setOrgMap] = useState({})
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
@@ -73,8 +75,14 @@ export function DeliverablesList() {
     // 2. Fetch Organizations & Projects
     const unsubOrgs = onSnapshot(collection(db, 'organizations'), (snap) => {
       const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      const map = {}
+      snap.forEach((d) => {
+        const obj = { id: d.id, ...d.data() }
+        list.push(obj)
+        map[d.id] = obj
+      })
       setOrganizations(list)
+      setOrgMap(map)
     })
 
     const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
@@ -215,6 +223,9 @@ export function DeliverablesList() {
   }
 
   const filteredDeliverables = deliverables.filter((d) => {
+    if (!isExecutive && d.organizationId && orgMap[d.organizationId] && !isMemberAssignedToOrg(orgMap[d.organizationId], userProfile)) {
+      return false
+    }
     const matchesSearch =
       d.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       d.fileName?.toLowerCase().includes(searchTerm.toLowerCase()) ||

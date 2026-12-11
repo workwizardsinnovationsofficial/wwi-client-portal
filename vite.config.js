@@ -61,7 +61,8 @@ function apiDevPlugin() {
         req.body = body || {}
 
         // Parse query params
-        const urlObj = new URL(req.url, 'http://localhost:3000')
+        const appBaseUrl = process.env.APP_BASE_URL || 'https://wwimail.in'
+        const urlObj = new URL(req.url, appBaseUrl.startsWith('http') ? appBaseUrl : 'http://localhost:3000')
         req.query = Object.fromEntries(urlObj.searchParams.entries())
 
         // Polyfill res.status and res.json for Express/Vercel serverless compatibility
@@ -97,6 +98,7 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, env)
 
   return {
+    base: env.VITE_BASE_PATH || '/',
     plugins: [react(), apiDevPlugin()],
     resolve: {
       alias: {
@@ -106,6 +108,11 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       open: false,
+      allowedHosts: ['wwimail.in', '.wwimail.in', 'localhost', '127.0.0.1'],
+    },
+    preview: {
+      port: 3000,
+      allowedHosts: ['wwimail.in', '.wwimail.in', 'localhost', '127.0.0.1'],
     },
     test: {
       globals: true,

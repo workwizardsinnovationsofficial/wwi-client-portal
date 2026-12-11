@@ -1,55 +1,105 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext'
+import { collection, addDoc } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
 import { Button } from '../../components/common/Button'
 import { Input } from '../../components/common/Input'
-import { ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react'
+import { WwiLogo } from '../../components/common/WwiLogo'
+import { ArrowLeft, CheckCircle2, AlertCircle, Send } from 'lucide-react'
 
 export function ForgotPassword() {
-  const [email, setEmail] = useState('')
+  const [formData, setFormData] = useState({
+    requesterName: '',
+    accountIdentifier: '',
+    projectName: '',
+    contactDetails: '',
+    notes: '',
+  })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
 
-  const { resetPassword } = useAuth()
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    setLoading(true)
 
+    if (!formData.requesterName.trim() || !formData.projectName.trim() || !formData.contactDetails.trim()) {
+      setError('Please fill in your name, project name, and contact details.')
+      return
+    }
+
+    setLoading(true)
     try {
-      await resetPassword(email)
+      const nowIso = new Date().toISOString()
+      const reqNum = `PWR-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
+
+      await addDoc(collection(db, 'passwordResetRequests'), {
+        requestNumber: reqNum,
+        requesterName: formData.requesterName.trim(),
+        accountIdentifier: formData.accountIdentifier.trim(),
+        projectName: formData.projectName.trim(),
+        contactDetails: formData.contactDetails.trim(),
+        notes: formData.notes.trim(),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+
+      try {
+        await addDoc(collection(db, 'activityLogs'), {
+          actorUid: 'anonymous',
+          actorEmail: formData.accountIdentifier.trim() || formData.contactDetails.trim(),
+          actorRole: 'requester',
+          action: 'PASSWORD_RETRIEVAL_REQUESTED',
+          entityType: 'passwordResetRequest',
+          entityId: reqNum,
+          metadata: {
+            requesterName: formData.requesterName.trim(),
+            projectName: formData.projectName.trim(),
+          },
+          timestamp: nowIso,
+        })
+      } catch {
+        // Non-blocking
+      }
+
       setSuccess(true)
     } catch (err) {
-      console.error('Password reset error:', err)
-      setError(err.message || 'Failed to send password reset email. Please verify your address.')
+      console.error('Password request error:', err)
+      setError(err.message || 'Failed to submit password request to administrator. Please try again.')
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-white flex flex-col justify-between py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-white flex flex-col justify-between py-10 px-4 sm:px-6 lg:px-8">
       <div className="flex items-center justify-between max-w-md w-full mx-auto">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded bg-wwi-dark flex items-center justify-center text-white text-xs font-bold tracking-wider">
-            W
-          </div>
-          <span className="text-sm font-bold tracking-tight text-wwi-text uppercase">
-            Work Wizards Innovations
-          </span>
-        </div>
+        <a
+          href="https://wwi.org.in"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hover:opacity-85 transition"
+        >
+          <WwiLogo size="sm" title="Work Wizards Innovations" />
+        </a>
+        <Link
+          to="/login"
+          className="text-xs text-wwi-muted hover:text-wwi-text transition flex items-center gap-1 font-medium"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to Sign In
+        </Link>
       </div>
 
       <div className="max-w-md w-full mx-auto my-8">
         <div className="border border-wwi-border rounded-xl p-8 bg-white shadow-sm">
           <div className="mb-6">
             <h1 className="text-xl font-bold tracking-tight text-wwi-text">
-              Reset Your Password
+              Request Password Retrieval
             </h1>
             <p className="text-xs text-wwi-muted mt-1">
-              Enter your official email and we will send you a secure password reset link.
+              Submit your project and contact details to the WWI Administrator. Your updated password will be sent to your provided contact details.
             </p>
           </div>
 
@@ -62,17 +112,18 @@ export function ForgotPassword() {
 
           {success ? (
             <div className="space-y-4">
-              <div className="p-4 rounded bg-green-50 border border-green-200 text-xs text-green-800 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-lg bg-neutral-100 border border-neutral-300 text-xs text-neutral-900 flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-neutral-900 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-semibold">Reset Link Dispatched</div>
-                  <div className="mt-1 text-green-700">
-                    If an account exists for <span className="font-medium">{email}</span>, a secure password setup link has been sent to your inbox.
+                  <div className="font-bold">Request Sent to WWI Administrator</div>
+                  <div className="mt-1 text-neutral-700 leading-relaxed">
+                    Your password retrieval request for <strong>{formData.projectName}</strong> has been logged. Our admin will update your credentials and send the new password to{' '}
+                    <span className="font-semibold underline">{formData.contactDetails}</span>.
                   </div>
                 </div>
               </div>
-              <Link to="/login">
-                <Button variant="secondary" className="w-full">
+              <Link to="/login" className="block">
+                <Button variant="primary" className="w-full">
                   Return to Sign In
                 </Button>
               </Link>
@@ -80,32 +131,60 @@ export function ForgotPassword() {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <Input
-                label="Official Email"
-                type="email"
+                label="Your Full Name"
                 required
-                placeholder="name@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                placeholder="e.g. Rajesh Sharma"
+                value={formData.requesterName}
+                onChange={(e) => setFormData({ ...formData, requesterName: e.target.value })}
               />
+
+              <Input
+                label="Project Name / Organization"
+                required
+                placeholder="e.g. Cloud ERP Modernization / Apex Solutions"
+                value={formData.projectName}
+                onChange={(e) => setFormData({ ...formData, projectName: e.target.value })}
+              />
+
+              <Input
+                label="Account Username or Email (if known)"
+                placeholder="e.g. rajesh or rajesh@apex.com"
+                value={formData.accountIdentifier}
+                onChange={(e) => setFormData({ ...formData, accountIdentifier: e.target.value })}
+              />
+
+              <Input
+                label="Contact Details (Phone / WhatsApp / Email)"
+                required
+                placeholder="e.g. +91 98450 12345 or rajesh@apex.com"
+                helperText="Updated password will be sent to these contact details"
+                value={formData.contactDetails}
+                onChange={(e) => setFormData({ ...formData, contactDetails: e.target.value })}
+              />
+
+              <div>
+                <label className="text-xs font-medium text-wwi-text block mb-1">
+                  Additional Note (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Any helpful context for the WWI administrator..."
+                  value={formData.notes}
+                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                  className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark resize-none"
+                />
+              </div>
 
               <Button
                 type="submit"
                 variant="primary"
                 size="lg"
+                icon={Send}
                 loading={loading}
                 className="w-full mt-2"
               >
-                Send Password Reset Link
+                Send Request to Admin
               </Button>
-
-              <div className="text-center pt-2">
-                <Link
-                  to="/login"
-                  className="inline-flex items-center gap-1.5 text-xs text-wwi-muted hover:text-wwi-text transition"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
-                </Link>
-              </div>
             </form>
           )}
         </div>

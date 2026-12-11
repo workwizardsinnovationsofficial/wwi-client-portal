@@ -9,6 +9,7 @@ import { doc, setDoc, addDoc, collection } from 'firebase/firestore'
 import { auth, db } from '../../lib/firebase'
 import { Button } from '../../components/common/Button'
 import { Input } from '../../components/common/Input'
+import { WwiLogo } from '../../components/common/WwiLogo'
 import { ShieldAlert, CheckCircle2, ArrowRight } from 'lucide-react'
 
 export function BootstrapSuperAdmin() {
@@ -117,14 +118,7 @@ export function BootstrapSuperAdmin() {
   return (
     <div className="min-h-screen bg-white flex flex-col justify-between py-12 px-4 sm:px-6 lg:px-8">
       <div className="flex items-center justify-between max-w-lg w-full mx-auto">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded bg-wwi-dark flex items-center justify-center text-white text-xs font-bold tracking-wider">
-            W
-          </div>
-          <span className="text-sm font-bold tracking-tight text-wwi-text uppercase">
-            Work Wizards Innovations
-          </span>
-        </div>
+        <WwiLogo size="sm" title="Work Wizards Innovations" />
         <Link to="/login" className="text-xs text-wwi-muted hover:text-wwi-text">
           Cancel & Return to Login
         </Link>
@@ -187,7 +181,7 @@ export function BootstrapSuperAdmin() {
                 label="Official Admin Email"
                 type="email"
                 required
-                placeholder="admin@workwizards.in"
+                placeholder="admin@wwimail.in"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />

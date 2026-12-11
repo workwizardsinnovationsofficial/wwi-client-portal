@@ -16,16 +16,17 @@ export async function logActivity({
     const fbAdmin = getFirebaseAdmin()
     const db = fbAdmin.firestore()
     
-    // Sanitize metadata to never include sensitive credentials or secrets
-    const safeMeta = { ...metadata }
-    delete safeMeta.password
-    delete safeMeta.token
-    delete safeMeta.secret
-    delete safeMeta.privateKey
+    // Sanitize metadata to never include sensitive credentials, secrets, or undefined values
+    const safeMeta = {}
+    for (const [k, v] of Object.entries(metadata || {})) {
+      if (v === undefined) continue
+      if (['password', 'token', 'secret', 'privateKey'].includes(k)) continue
+      safeMeta[k] = v
+    }
 
     await db.collection('activityLogs').add({
       actorUid: actorUid || 'system',
-      actorEmail: actorEmail || 'system@workwizards.in',
+      actorEmail: actorEmail || 'system@wwimail.in',
       actorRole: actorRole || 'system',
       action,
       entityType,

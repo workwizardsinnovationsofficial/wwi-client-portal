@@ -23,7 +23,10 @@ export function ClientLayout() {
     return <Navigate to="/login" replace />
   }
 
-  // If a staff member visits /portal, allow it or let them view client perspective
+  // Strictly isolate dashboards: staff accounts open /admin, never /portal
+  if (isStaff) {
+    return <Navigate to="/admin" replace />
+  }
   return (
     <div className="flex h-screen bg-white overflow-hidden text-wwi-text">
       {/* Desktop Sidebar */}

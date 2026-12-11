@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   collection,
   query,
   where,
-  limit,
   onSnapshot,
   addDoc,
 } from 'firebase/firestore'
@@ -35,10 +35,13 @@ import {
 export function ClientMessagesView() {
   const { user, userProfile, organization, organizationId } = useAuth()
   const { showSuccess, showError } = useToast()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [projects, setProjects] = useState([])
-  const [selectedProjectId, setSelectedProjectId] = useState('')
+  const [selectedProjectId, setSelectedProjectId] = useState(() => searchParams.get('projectId') || '')
   const [messages, setMessages] = useState([])
+  const [channelMeta, setChannelMeta] = useState({})
+  const [unreadProjects, setUnreadProjects] = useState({})
   const [newMessage, setNewMessage] = useState('')
   const [replyingTo, setReplyingTo] = useState(null)
   const [sending, setSending] = useState(false)
@@ -49,15 +52,28 @@ export function ClientMessagesView() {
   const chatContainerRef = useRef(null)
   const inputRef = useRef(null)
   const isFirstSnapshot = useRef(true)
-  const prevCount = useRef(0)
+  const prevMessageIdsRef = useRef(new Set())
   const userScrolledUpRef = useRef(false)
+  const selectedProjectIdRef = useRef(selectedProjectId)
+  const identityRef = useRef({ user, userProfile })
+  const channelInitialDoneRef = useRef(false)
+  const prevChannelLatestRef = useRef({})
+
+  useEffect(() => {
+    selectedProjectIdRef.current = selectedProjectId
+  }, [selectedProjectId])
+
+  useEffect(() => {
+    identityRef.current = { user, userProfile }
+  }, [user, userProfile])
 
   // Robust helper to check if a message was sent by the currently logged-in user
   const checkIsMe = (m) => {
     if (!m) return false
-    const myUid = user?.uid
-    const myProfileId = userProfile?.id
-    const myEmail = (user?.email || userProfile?.email || '').toLowerCase().trim()
+    const { user: curUser, userProfile: curProfile } = identityRef.current
+    const myUid = curUser?.uid
+    const myProfileId = curProfile?.id
+    const myEmail = (curUser?.email || curProfile?.email || '').toLowerCase().trim()
     const msgSenderEmail = (m.senderEmail || '').toLowerCase().trim()
     const msgSenderId = String(m.senderId || '').trim()
 
@@ -71,9 +87,9 @@ export function ClientMessagesView() {
   // Robust helper to determine if a message is from WWI staff vs Client
   const checkIsStaff = (m) => {
     if (!m) return false
-    const email = (m.senderEmail || '').toLowerCase().trim()
     const role = (m.senderRole || '').toLowerCase().trim()
-    const name = (m.senderName || '').toLowerCase().trim()
+    if (m.isStaff === false || role === 'client') return false
+    const email = (m.senderEmail || '').toLowerCase().trim()
 
     return Boolean(
       m.isStaff === true ||
@@ -81,9 +97,7 @@ export function ClientMessagesView() {
       role === 'admin' ||
       role === 'team_member' ||
       email.includes('@wwi.org.in') ||
-      email.includes('wwi-admin') ||
-      name.includes('wwi') ||
-      name.includes('admin')
+      email.includes('wwi-admin')
     )
   }
 
@@ -110,25 +124,88 @@ export function ClientMessagesView() {
     }
   }
 
-  // 1. Fetch Projects belonging to this client org
+  // 1. Fetch Projects belonging to this client org (stable selection)
   useEffect(() => {
     if (!organizationId) return
     const q = query(
       collection(db, 'projects'),
       where('organizationId', '==', organizationId)
     )
-    const unsub = onSnapshot(q, (snap) => {
-      const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
-      setProjects(list)
-      if (list.length > 0 && !selectedProjectId) {
-        setSelectedProjectId(list[0].id)
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = []
+        snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+        list.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        setProjects(list)
+
+        const requestedId = searchParams.get('projectId')
+        setSelectedProjectId((prev) => {
+          if (requestedId && list.some((p) => p.id === requestedId)) return requestedId
+          if (prev && list.some((p) => p.id === prev)) return prev
+          return list[0]?.id || ''
+        })
+      },
+      (err) => {
+        showError(err.message || 'Failed to load project channels')
       }
-    })
+    )
     return () => unsub()
   }, [organizationId])
 
-  // 2. Fetch realtime messages for the selected project (up to 300 messages)
+  // 1b. Track latest message & unread activity across this org's project channels
+  useEffect(() => {
+    if (!organizationId) return
+    const qAll = query(
+      collection(db, 'messages'),
+      where('organizationId', '==', organizationId)
+    )
+    const unsubAll = onSnapshot(
+      qAll,
+      (snap) => {
+        const latestByProject = {}
+        snap.forEach((d) => {
+          const msg = { id: d.id, ...d.data() }
+          if (!msg.projectId) return
+          const msgTime = new Date(msg.createdAt || 0).getTime()
+          const existing = latestByProject[msg.projectId]
+          if (!existing || msgTime >= existing.time) {
+            latestByProject[msg.projectId] = {
+              id: msg.id,
+              text: msg.text || '',
+              senderName: msg.senderName || '',
+              createdAt: msg.createdAt,
+              time: msgTime,
+              isMe: checkIsMe(msg),
+            }
+          }
+        })
+
+        if (channelInitialDoneRef.current) {
+          Object.entries(latestByProject).forEach(([projId, info]) => {
+            const prevInfo = prevChannelLatestRef.current[projId]
+            if (
+              projId !== selectedProjectIdRef.current &&
+              !info.isMe &&
+              (!prevInfo || prevInfo.id !== info.id)
+            ) {
+              setUnreadProjects((prev) => ({ ...prev, [projId]: true }))
+            }
+          })
+        }
+
+        channelInitialDoneRef.current = true
+        prevChannelLatestRef.current = latestByProject
+        setChannelMeta(latestByProject)
+      },
+      (err) => {
+        console.warn('Channel sync listener notice:', err.message)
+      }
+    )
+    return () => unsubAll()
+  }, [organizationId])
+
+  // 2. Fetch realtime messages for the selected project
   useEffect(() => {
     if (!selectedProjectId) {
       setMessages([])
@@ -136,14 +213,19 @@ export function ClientMessagesView() {
     }
 
     isFirstSnapshot.current = true
-    prevCount.current = 0
+    prevMessageIdsRef.current = new Set()
     userScrolledUpRef.current = false
     setShowScrollBottom(false)
+    setUnreadProjects((prev) => {
+      if (!prev[selectedProjectId]) return prev
+      const next = { ...prev }
+      delete next[selectedProjectId]
+      return next
+    })
 
     const q = query(
       collection(db, 'messages'),
-      where('projectId', '==', selectedProjectId),
-      limit(300)
+      where('projectId', '==', selectedProjectId)
     )
 
     const unsub = onSnapshot(
@@ -151,13 +233,16 @@ export function ClientMessagesView() {
       (snap) => {
         const list = []
         snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
-        list.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
+        list.sort((a, b) => {
+          const diff = new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+          if (diff !== 0) return diff
+          return String(a.id).localeCompare(String(b.id))
+        })
 
-        // Trigger web desktop notification if a new message arrives from the team
-        if (!isFirstSnapshot.current && list.length > prevCount.current) {
-          const incoming = list.slice(prevCount.current)
-          incoming.forEach((m) => {
-            if (!checkIsMe(m)) {
+        // Trigger web desktop notification for genuinely newly arrived messages
+        if (!isFirstSnapshot.current) {
+          list.forEach((m) => {
+            if (!prevMessageIdsRef.current.has(m.id) && !checkIsMe(m)) {
               const senderLabel = checkIsStaff(m) ? 'WWI Technical Team' : (m.senderName || 'Project Message')
               sendWebNotification(`${senderLabel}`, {
                 body: m.text,
@@ -169,10 +254,9 @@ export function ClientMessagesView() {
 
         const isInitial = isFirstSnapshot.current
         isFirstSnapshot.current = false
-        prevCount.current = list.length
+        prevMessageIdsRef.current = new Set(list.map((m) => m.id))
         setMessages(list)
 
-        // Only auto-scroll to bottom on first load, or if user was already at the bottom
         if (isInitial) {
           setTimeout(() => scrollToBottom(false), 50)
         } else if (!userScrolledUpRef.current) {
@@ -181,11 +265,12 @@ export function ClientMessagesView() {
       },
       (err) => {
         console.warn('Messages listener error:', err.message)
+        showError(`Chat sync error: ${err.message}`)
       }
     )
 
     return () => unsub()
-  }, [selectedProjectId, user?.uid, user?.email])
+  }, [selectedProjectId])
 
   const handleRequestPermission = async () => {
     const perm = await requestNotificationPermission()
@@ -269,12 +354,15 @@ export function ClientMessagesView() {
           <div className="flex-1 overflow-y-auto min-h-0 divide-y divide-wwi-border">
             {projects.map((p) => {
               const isSelected = p.id === selectedProjectId
+              const meta = channelMeta[p.id]
+              const hasUnread = Boolean(unreadProjects[p.id])
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => {
                     setSelectedProjectId(p.id)
+                    setSearchParams({ projectId: p.id }, { replace: true })
                     setReplyingTo(null)
                   }}
                   className={`w-full text-left p-3.5 transition-colors ${
@@ -282,12 +370,22 @@ export function ClientMessagesView() {
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] font-mono text-neutral-400">{p.code || 'PRJ'}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-mono text-neutral-400">{p.code || 'PRJ'}</span>
+                      {hasUnread && (
+                        <span className="w-2 h-2 rounded-full bg-blue-600" title="New message" />
+                      )}
+                    </div>
                     <Badge variant="neutral" size="xs">
                       {p.status}
                     </Badge>
                   </div>
                   <div className="text-xs font-semibold text-wwi-text truncate">{p.name}</div>
+                  {meta?.text && (
+                    <div className="text-[10px] text-neutral-500 truncate mt-1">
+                      {meta.senderName ? `${meta.senderName}: ` : ''}{meta.text}
+                    </div>
+                  )}
                 </button>
               )
             })}

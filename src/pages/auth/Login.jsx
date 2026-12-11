@@ -1,9 +1,12 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { IS_ADMIN_ROLE } from '../../lib/firestoreSchema'
+import { getFirstPermittedAdminPath } from '../../lib/permissions'
 import { Button } from '../../components/common/Button'
 import { Input } from '../../components/common/Input'
-import { ShieldCheck, ArrowRight, Lock, Mail, AlertCircle, ExternalLink, ArrowLeft } from 'lucide-react'
+import { WwiLogo } from '../../components/common/WwiLogo'
+import { ShieldCheck, ArrowRight, AlertCircle, ExternalLink, ArrowLeft } from 'lucide-react'
 
 export function Login() {
   const [email, setEmail] = useState('')
@@ -11,8 +14,19 @@ export function Login() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const { login, isStaff } = useAuth()
+  const { login, user, userProfile, isStaff, loading: authLoading } = useAuth()
   const navigate = useNavigate()
+
+  // Redirect already-authenticated users strictly to their own dashboard
+  useEffect(() => {
+    if (!authLoading && user && userProfile) {
+      if (IS_ADMIN_ROLE(userProfile.role) || isStaff) {
+        navigate(getFirstPermittedAdminPath(userProfile), { replace: true })
+      } else {
+        navigate('/portal', { replace: true })
+      }
+    }
+  }, [authLoading, user, userProfile, isStaff, navigate])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -21,14 +35,14 @@ export function Login() {
 
     try {
       const loggedIn = await login(email, password)
-      const isClient = loggedIn?.role === 'client' || (!email.toLowerCase().includes('wwi-admin') && !email.toLowerCase().includes('@wwi.org.in'))
-      navigate(isClient ? '/portal' : '/admin')
+      const staffLogin = IS_ADMIN_ROLE(loggedIn?.role) || Boolean(loggedIn?.isStaff)
+      navigate(staffLogin ? getFirstPermittedAdminPath(loggedIn) : '/portal', { replace: true })
     } catch (err) {
       console.error('Sign-in error:', err)
       if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
         setError('Invalid credentials. Please verify your username, email, or password and try again.')
       } else if (err.code === 'auth/too-many-requests') {
-        setError('Too many failed sign-in attempts. Please wait a few minutes or reset your password.')
+        setError('Too many failed sign-in attempts. Please wait a few minutes or request password retrieval.')
       } else {
         setError(err.message || 'Authentication failed. Please check your credentials.')
       }
@@ -45,16 +59,10 @@ export function Login() {
           href="https://wwi.org.in"
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-2.5 group hover:opacity-85 transition"
+          className="hover:opacity-85 transition"
           title="Visit Work Wizards Innovations Official Website"
         >
-          <div className="w-7 h-7 rounded bg-wwi-dark flex items-center justify-center text-white text-xs font-bold tracking-wider group-hover:scale-105 transition-transform">
-            W
-          </div>
-          <span className="text-sm font-bold tracking-tight text-wwi-text uppercase group-hover:underline flex items-center gap-1">
-            Work Wizards Innovations
-            <ExternalLink className="w-3 h-3 text-neutral-400 group-hover:text-wwi-text" />
-          </span>
+          <WwiLogo size="sm" title="Work Wizards Innovations" />
         </a>
         <Link
           to="/"
@@ -73,7 +81,7 @@ export function Login() {
               Sign In to Your Workspace
             </h1>
             <p className="text-xs text-wwi-muted mt-1">
-              Enter your assigned credentials to access project progress, deliverables, and invoices.
+              Enter your assigned username or official email and password to open your portal.
             </p>
           </div>
 
@@ -126,16 +134,16 @@ export function Login() {
             </Button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-wwi-border flex items-center justify-between text-xs text-wwi-muted">
+          <div className="mt-6 pt-5 border-t border-wwi-border flex items-center justify-between text-xs text-wwi-muted">
             <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-neutral-400" />
-              <span>Enterprise role security</span>
+              <ShieldCheck className="w-3.5 h-3.5 text-neutral-500" />
+              <span>Role-isolated unified portal</span>
             </div>
             <Link
-              to="/bootstrap"
-              className="text-[11px] text-neutral-400 hover:text-wwi-text transition"
+              to="/forgot-password"
+              className="text-[11px] text-neutral-500 hover:text-wwi-text transition"
             >
-              Admin Setup →
+              Request Password Help →
             </Link>
           </div>
         </div>

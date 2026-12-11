@@ -13,14 +13,17 @@ import { Modal } from '../../components/common/Modal'
 import { TableSkeleton } from '../../components/common/LoadingSkeleton'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
+import { isMemberAssignedToProject } from '../../lib/permissions'
 import { FolderKanban, Plus, Search, ExternalLink, Calendar, Users, Sliders } from 'lucide-react'
 
 export function ProjectsList() {
-  const { user } = useAuth()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [projects, setProjects] = useState([])
   const [organizations, setOrganizations] = useState([])
+  const [orgMap, setOrgMap] = useState({})
+  const [staffMembers, setStaffMembers] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -105,13 +108,32 @@ export function ProjectsList() {
     // 2. Fetch organizations for dropdown
     const unsubOrgs = onSnapshot(collection(db, 'organizations'), (snap) => {
       const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      const map = {}
+      snap.forEach((d) => {
+        const obj = { id: d.id, ...d.data() }
+        list.push(obj)
+        map[d.id] = obj
+      })
       setOrganizations(list)
+      setOrgMap(map)
+    })
+
+    // 3. Fetch staff members for lead assignment
+    const unsubStaff = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = []
+      snap.forEach((d) => {
+        const u = d.data()
+        if (['super_admin', 'admin', 'team_member'].includes(u.role) || u.isStaff) {
+          list.push({ id: d.id, ...u })
+        }
+      })
+      setStaffMembers(list)
     })
 
     return () => {
       unsubProjects()
       unsubOrgs()
+      unsubStaff()
     }
   }, [])
 
@@ -120,13 +142,19 @@ export function ProjectsList() {
     setSubmitting(true)
     try {
       const selectedOrg = organizations.find((o) => o.id === newProject.organizationId)
+      const matchedLead = staffMembers.find(
+        (s) => (s.displayName || s.name || s.email) === newProject.projectOwner
+      )
       const projectCode = newProject.code || `PRJ-${Math.random().toString(36).substring(2, 6).toUpperCase()}`
 
       await addDoc(collection(db, 'projects'), {
         ...newProject,
         code: projectCode,
         organizationName: selectedOrg?.name || 'Client Org',
+        projectOwnerId: matchedLead?.id || null,
+        authorizedMemberIds: matchedLead ? [matchedLead.id] : [],
         completionPercentage: 0,
+        healthStatus: 'on_track',
         authorizedTeam: newProject.projectOwner ? [newProject.projectOwner] : [],
         clientNotes: 'Project scope established. Initial discovery in progress.',
         internalNotes: '',
@@ -156,6 +184,7 @@ export function ProjectsList() {
   }
 
   const filteredProjects = projects.filter((p) => {
+    if (!isExecutive && !isMemberAssignedToProject(p, orgMap, userProfile)) return false
     const matchesSearch =
       p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -376,12 +405,27 @@ export function ProjectsList() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Project Lead / Owner"
-              placeholder="e.g. Nikhil Verma (Lead)"
-              value={newProject.projectOwner}
-              onChange={(e) => setNewProject({ ...newProject, projectOwner: e.target.value })}
-            />
+            {staffMembers.length > 0 ? (
+              <Select
+                label="Project Lead / Owner"
+                value={newProject.projectOwner}
+                onChange={(e) => setNewProject({ ...newProject, projectOwner: e.target.value })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...staffMembers.map((s) => ({
+                    value: s.displayName || s.name || s.email,
+                    label: `${s.displayName || s.name || s.email} (${s.title || s.role})`,
+                  })),
+                ]}
+              />
+            ) : (
+              <Input
+                label="Project Lead / Owner"
+                placeholder="e.g. Nikhil Verma (Lead)"
+                value={newProject.projectOwner}
+                onChange={(e) => setNewProject({ ...newProject, projectOwner: e.target.value })}
+              />
+            )}
 
             <Select
               label="Initial Status"

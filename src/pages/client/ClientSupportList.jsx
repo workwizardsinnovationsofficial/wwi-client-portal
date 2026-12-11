@@ -120,6 +120,12 @@ export function ClientSupportList() {
     try {
       const selectedPrj = projects.find((p) => p.id === newTicket.projectId)
       const ticketNum = `TCK-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
+      const primaryAssignee = Array.isArray(organization?.assignedTeam)
+        ? organization.assignedTeam.find((t) => t && typeof t === 'object')
+        : null
+      const primaryUid =
+        primaryAssignee?.uid ||
+        (Array.isArray(organization?.assignedMemberIds) ? organization.assignedMemberIds[0] : null)
 
       await addDoc(collection(db, 'supportTickets'), {
         ticketNumber: ticketNum,
@@ -131,6 +137,10 @@ export function ClientSupportList() {
         projectName: selectedPrj?.name || null,
         organizationId,
         organizationName: organization?.name || 'Client Org',
+        assignedToUid: primaryUid || null,
+        assignedTo: primaryAssignee?.name || (typeof organization?.assignedTeam?.[0] === 'string' ? organization.assignedTeam[0] : null),
+        assignedToEmail: primaryAssignee?.email || null,
+        assignedToDesignation: primaryAssignee?.designation || null,
         category: newTicket.category,
         priority: newTicket.priority,
         status: 'open',
@@ -169,6 +179,12 @@ export function ClientSupportList() {
     try {
       const selectedPrj = projects.find((p) => p.id === callData.projectId)
       const callTicketNum = `CALL-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
+      const primaryAssignee = Array.isArray(organization?.assignedTeam)
+        ? organization.assignedTeam.find((t) => t && typeof t === 'object')
+        : null
+      const primaryUid =
+        primaryAssignee?.uid ||
+        (Array.isArray(organization?.assignedMemberIds) ? organization.assignedMemberIds[0] : null)
 
       await addDoc(collection(db, 'supportTickets'), {
         ticketNumber: callTicketNum,
@@ -185,6 +201,10 @@ export function ClientSupportList() {
         projectName: selectedPrj?.name || 'General Project Consultation',
         organizationId,
         organizationName: organization?.name || 'Client Org',
+        assignedToUid: primaryUid || null,
+        assignedTo: primaryAssignee?.name || (typeof organization?.assignedTeam?.[0] === 'string' ? organization.assignedTeam[0] : null),
+        assignedToEmail: primaryAssignee?.email || null,
+        assignedToDesignation: primaryAssignee?.designation || null,
         category: 'Call Consultation',
         priority: callData.urgency,
         status: 'open',

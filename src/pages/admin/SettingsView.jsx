@@ -1,18 +1,44 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { PageHeader } from '../../components/common/PageHeader'
 import { Card } from '../../components/common/Card'
 import { Badge } from '../../components/common/Badge'
-import { Button } from '../../components/common/Button'
-import { Shield, Cloud, Database, Key, Server, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
+import { Cloud } from 'lucide-react'
 
 export function SettingsView() {
-  const firebaseConfigured = true // Active client SDK
+  const { user } = useAuth()
+  const [envStatus, setEnvStatus] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    async function loadStatus() {
+      try {
+        const token = typeof user?.getIdToken === 'function' ? await user.getIdToken() : 'master_admin_session_token'
+        const res = await fetch('/api/status', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (res.ok && active) {
+          const data = await res.json()
+          setEnvStatus(data)
+        }
+      } catch {
+        // ignore in offline/static mode
+      }
+    }
+    loadStatus()
+    return () => {
+      active = false
+    }
+  }, [user])
+
+  const projectId = envStatus?.firebaseProjectId || import.meta.env.VITE_FIREBASE_PROJECT_ID || 'client-portal-9326'
+  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'client-portal-9326.firebaseapp.com'
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="System Settings & Infrastructure"
-        description="Configure corporate entity information, tax registration, Cloudflare R2 private bucket, and authentication boundaries."
+        description="Corporate entity information, tax registration, Cloudflare R2 storage, and live backend credential status."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -36,6 +62,10 @@ export function SettingsView() {
             <div>
               <span className="text-wwi-muted block mb-0.5">Registered Office:</span>
               <span className="text-wwi-text">Bangalore, Karnataka, India</span>
+            </div>
+            <div>
+              <span className="text-wwi-muted block mb-0.5">Portal Domain & Base URL:</span>
+              <span className="font-mono text-wwi-text">{envStatus?.appBaseUrl || import.meta.env.VITE_APP_BASE_URL || 'https://wwimail.in'}</span>
             </div>
             <div>
               <span className="text-wwi-muted block mb-0.5">Default Currency & Timezone:</span>
@@ -86,21 +116,21 @@ export function SettingsView() {
             </div>
             <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
               <span className="text-wwi-muted">Bucket Name:</span>
-              <span className="font-mono text-wwi-text">wwi-client-portal</span>
+              <span className="font-mono text-wwi-text">{envStatus?.r2BucketName || 'wwi-client-portal'}</span>
             </div>
             <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
               <span className="text-wwi-muted">Account ID:</span>
-              <span className="font-mono text-wwi-text">6c28b0e0827eba9ab14775371b708494</span>
-            </div>
-            <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
-              <span className="text-wwi-muted">Bucket Region:</span>
-              <span className="font-mono text-wwi-text">auto</span>
+              <span className="font-mono text-wwi-text">{envStatus?.r2AccountId || '6c28b0e0827eba9ab14775371b708494'}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-wwi-muted">Access Security:</span>
-              <Badge variant="success" size="xs">
-                Private • Authorized Signed URLs Only
-              </Badge>
+              <span className="text-wwi-muted">R2 Server Keys (.env):</span>
+              {envStatus === null ? (
+                <Badge variant="neutral" size="xs">Checking...</Badge>
+              ) : envStatus.r2Configured ? (
+                <Badge variant="success" size="xs">Configured • Presigned URLs Active</Badge>
+              ) : (
+                <Badge variant="warning" size="xs">Not Configured • Local DataURL Fallback (&le;2MB)</Badge>
+              )}
             </div>
           </div>
         </Card>
@@ -110,23 +140,25 @@ export function SettingsView() {
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
               <span className="text-wwi-muted">Project ID:</span>
-              <span className="font-mono text-wwi-text">client-portal-9326</span>
+              <span className="font-mono text-wwi-text">{projectId}</span>
             </div>
             <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
               <span className="text-wwi-muted">Auth Domain:</span>
-              <span className="font-mono text-wwi-text">client-portal-9326.firebaseapp.com</span>
+              <span className="font-mono text-wwi-text">{authDomain}</span>
             </div>
             <div className="flex items-center justify-between pb-2 border-b border-wwi-border">
               <span className="text-wwi-muted">Client Auth SDK:</span>
-              <Badge variant="success" size="xs">
-                Connected
-              </Badge>
+              <Badge variant="success" size="xs">Connected</Badge>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-wwi-muted">Security Rules:</span>
-              <Badge variant="dark" size="xs">
-                Strict Deny-By-Default + RBAC Enforced
-              </Badge>
+              <span className="text-wwi-muted">Firebase Admin SDK (.env):</span>
+              {envStatus === null ? (
+                <Badge variant="neutral" size="xs">Checking...</Badge>
+              ) : envStatus.firebaseAdminConfigured ? (
+                <Badge variant="success" size="xs">Configured</Badge>
+              ) : (
+                <Badge variant="warning" size="xs">Not Configured • Firestore Fallback Active</Badge>
+              )}
             </div>
           </div>
         </Card>

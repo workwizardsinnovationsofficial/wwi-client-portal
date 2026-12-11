@@ -292,6 +292,16 @@ export function ClientInvoicesList() {
             <Badge variant="success" size="xs">
               Settled
             </Badge>
+          ) : inv.status === 'payment_rejected' ? (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={Upload}
+              onClick={() => handleOpenUploadModal(inv, false)}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              Re-upload Proof
+            </Button>
           ) : inv.status === 'payment_submitted' || inv.paymentProofUploadedAt ? (
             <Button
               variant="secondary"
@@ -372,6 +382,13 @@ export function ClientInvoicesList() {
         description="Submit your bank transfer, NEFT, IMPS, or UPI payment screenshot. Our accounts team verifies and marks the invoice as Paid."
       >
         <form onSubmit={handleSubmitPaymentProof} className="space-y-4">
+          {selectedInvoice?.status === 'payment_rejected' && selectedInvoice?.paymentRejectionReason && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <span className="font-bold block mb-0.5">Previous Proof Rejected:</span>
+              <span>{selectedInvoice.paymentRejectionReason}</span>
+            </div>
+          )}
+
           {/* Invoice Summary Box */}
           <div className="p-3 bg-wwi-surface rounded-lg border border-wwi-border flex items-center justify-between text-xs">
             <div>

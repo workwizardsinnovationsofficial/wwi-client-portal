@@ -13,6 +13,7 @@ import { TableSkeleton } from '../../components/common/LoadingSkeleton'
 import { formatDateKolkata } from '../../lib/utils'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
+import { isMemberAssignedToOrg } from '../../lib/permissions'
 import {
   CalendarDays,
   CheckCircle2,
@@ -25,11 +26,12 @@ import {
 } from 'lucide-react'
 
 export function MeetingsList() {
-  const { user } = useAuth()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [meetings, setMeetings] = useState([])
   const [organizations, setOrganizations] = useState([])
+  const [orgMap, setOrgMap] = useState({})
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -55,8 +57,14 @@ export function MeetingsList() {
     // 2. Fetch Organizations & Projects
     const unsubOrgs = onSnapshot(collection(db, 'organizations'), (snap) => {
       const list = []
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      const map = {}
+      snap.forEach((d) => {
+        const obj = { id: d.id, ...d.data() }
+        list.push(obj)
+        map[d.id] = obj
+      })
       setOrganizations(list)
+      setOrgMap(map)
     })
 
     const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
@@ -222,7 +230,7 @@ export function MeetingsList() {
         ) : (
           <Table
             columns={columns}
-            data={meetings}
+            data={isExecutive ? meetings : meetings.filter((m) => !m.organizationId || !orgMap[m.organizationId] || isMemberAssignedToOrg(orgMap[m.organizationId], userProfile))}
             emptyMessage="No consultation meetings scheduled."
           />
         )}

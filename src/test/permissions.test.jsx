@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { ROLES, IS_ADMIN_ROLE, IS_EXECUTIVE_ADMIN } from '../lib/firestoreSchema'
+import {
+  hasModuleAccess,
+  getFirstPermittedAdminPath,
+  isMemberAssignedToOrg,
+  isMemberAssignedToProject,
+  isMemberAssignedToTicket,
+} from '../lib/permissions'
 
 describe('Role-Based Access Control (RBAC) & Organization Isolation', () => {
   it('correctly validates staff vs client roles', () => {
@@ -51,5 +58,44 @@ describe('Role-Based Access Control (RBAC) & Organization Isolation', () => {
 
     expect(clientCanSeeInternal).toBe(false)
     expect(clientCanSeePublic).toBe(true)
+  })
+
+  it('enforces granular portalAccess for team_member while granting super_admin full access', () => {
+    const member = {
+      id: 'staff_1',
+      role: 'team_member',
+      portalAccess: ['projects', 'support', 'messages'],
+    }
+    const superAdmin = { id: 'admin_1', role: 'super_admin' }
+
+    expect(hasModuleAccess(member, 'projects')).toBe(true)
+    expect(hasModuleAccess(member, 'support')).toBe(true)
+    expect(hasModuleAccess(member, 'invoices')).toBe(false)
+    expect(hasModuleAccess(member, 'team')).toBe(false)
+    expect(getFirstPermittedAdminPath(member)).toBe('/admin/projects')
+
+    expect(hasModuleAccess(superAdmin, 'team')).toBe(true)
+    expect(hasModuleAccess(superAdmin, 'settings')).toBe(true)
+  })
+
+  it('scopes assigned clients, projects, and support tickets to responsible team members', () => {
+    const memberA = { id: 'staff_a', email: 'a@wwimail.in', name: 'Alice', role: 'team_member' }
+    const memberB = { id: 'staff_b', email: 'b@wwimail.in', name: 'Bob', role: 'team_member' }
+    const admin = { id: 'admin_1', email: 'admin@wwimail.in', role: 'admin' }
+
+    const orgApex = { id: 'org_apex', assignedMemberIds: ['staff_a'], assignedTeam: [{ uid: 'staff_a', name: 'Alice' }] }
+    const orgMap = { org_apex: orgApex }
+    const projectApex = { id: 'prj_1', organizationId: 'org_apex', projectOwnerId: 'staff_a' }
+    const ticketApex = { id: 'tck_1', organizationId: 'org_apex', assignedToUid: 'staff_a' }
+
+    expect(isMemberAssignedToOrg(orgApex, memberA)).toBe(true)
+    expect(isMemberAssignedToOrg(orgApex, memberB)).toBe(false)
+    expect(isMemberAssignedToOrg(orgApex, admin)).toBe(true)
+
+    expect(isMemberAssignedToProject(projectApex, orgMap, memberA)).toBe(true)
+    expect(isMemberAssignedToProject(projectApex, orgMap, memberB)).toBe(false)
+
+    expect(isMemberAssignedToTicket(ticketApex, orgMap, memberA)).toBe(true)
+    expect(isMemberAssignedToTicket(ticketApex, orgMap, memberB)).toBe(false)
   })
 })

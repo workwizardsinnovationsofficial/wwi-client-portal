@@ -88,14 +88,14 @@ export default async function handler(req, res) {
     // 4. Generate Password Reset / Invitation Setup Link
     let setupLink = null
     try {
-      const appBaseUrl = process.env.APP_BASE_URL || 'http://localhost:3000'
+      const appBaseUrl = process.env.APP_BASE_URL || 'https://wwimail.in'
       const actionCodeSettings = {
         url: `${appBaseUrl}/login`,
         handleCodeInApp: false,
       }
       setupLink = await auth.generatePasswordResetLink(cleanEmail, actionCodeSettings)
     } catch (linkErr) {
-      const appBaseUrl = process.env.APP_BASE_URL || 'http://localhost:3000'
+      const appBaseUrl = process.env.APP_BASE_URL || 'https://wwimail.in'
       setupLink = `${appBaseUrl}/login?email=${encodeURIComponent(cleanEmail)}`
     }
 

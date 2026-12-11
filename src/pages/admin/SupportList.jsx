@@ -13,6 +13,7 @@ import { TableSkeleton } from '../../components/common/LoadingSkeleton'
 import { formatDateKolkata } from '../../lib/utils'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
+import { isMemberAssignedToTicket } from '../../lib/permissions'
 import {
   LifeBuoy,
   Search,
@@ -30,14 +31,17 @@ import {
 } from 'lucide-react'
 
 export function SupportList() {
-  const { user, userProfile } = useAuth()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [tickets, setTickets] = useState([])
+  const [staffMembers, setStaffMembers] = useState([])
+  const [orgMap, setOrgMap] = useState({})
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'tickets' | 'calls'
+  const [assigneeFilter, setAssigneeFilter] = useState('all')
 
   // Selected Ticket Drawer
   const [selectedTicket, setSelectedTicket] = useState(null)
@@ -56,8 +60,60 @@ export function SupportList() {
       showError(err.message)
       setLoading(false)
     })
-    return () => unsub()
+
+    const unsubStaff = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = []
+      snap.forEach((d) => {
+        const u = d.data()
+        if (['super_admin', 'admin', 'team_member'].includes(u.role) || u.isStaff) {
+          list.push({ id: d.id, ...u })
+        }
+      })
+      setStaffMembers(list)
+    })
+
+    const unsubOrgs = onSnapshot(collection(db, 'organizations'), (snap) => {
+      const map = {}
+      snap.forEach((d) => {
+        map[d.id] = { id: d.id, ...d.data() }
+      })
+      setOrgMap(map)
+    })
+
+    return () => {
+      unsub()
+      unsubStaff()
+      unsubOrgs()
+    }
   }, [])
+
+  const handleAssignTicket = async (ticketId, staffUid) => {
+    try {
+      const member = staffMembers.find((m) => m.id === staffUid)
+      const updatePayload = member
+        ? {
+            assignedToUid: member.id,
+            assignedTo: member.displayName || member.name || member.email,
+            assignedToEmail: member.email,
+            assignedToDesignation: member.designation || member.title || member.role,
+            updatedAt: new Date().toISOString(),
+          }
+        : {
+            assignedToUid: null,
+            assignedTo: null,
+            assignedToEmail: null,
+            assignedToDesignation: null,
+            updatedAt: new Date().toISOString(),
+          }
+      await updateDoc(doc(db, 'supportTickets', ticketId), updatePayload)
+      if (selectedTicket && selectedTicket.id === ticketId) {
+        setSelectedTicket({ ...selectedTicket, ...updatePayload })
+      }
+      showSuccess(member ? `Assigned to ${member.displayName || member.name}` : 'Ticket unassigned')
+    } catch (err) {
+      showError(err.message || 'Failed to assign ticket')
+    }
+  }
 
   const handleSendReply = async (e) => {
     e.preventDefault()
@@ -128,12 +184,15 @@ export function SupportList() {
   }
 
   const filteredTickets = tickets.filter((t) => {
+    if (!isExecutive && !isMemberAssignedToTicket(t, orgMap, userProfile)) return false
+
     const isCall = t.isCallRequest || t.type === 'call_request'
     const matchesSearch =
       t.ticketNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.subject?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.organizationName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.phoneNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      t.assignedTo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.createdByName?.toLowerCase().includes(searchTerm.toLowerCase())
 
     const matchesStatus = statusFilter === 'all' || t.status === statusFilter
@@ -143,7 +202,13 @@ export function SupportList() {
       (typeFilter === 'calls' && isCall) ||
       (typeFilter === 'tickets' && !isCall)
 
-    return matchesSearch && matchesStatus && matchesType
+    const matchesAssignee =
+      assigneeFilter === 'all' ||
+      (assigneeFilter === 'unassigned' && !t.assignedToUid && !t.assignedTo) ||
+      (assigneeFilter === 'mine' && (t.assignedToUid === user?.uid || t.assignedToUid === userProfile?.id)) ||
+      t.assignedToUid === assigneeFilter
+
+    return matchesSearch && matchesStatus && matchesType && matchesAssignee
   })
 
   const getPriorityBadge = (p) => {
@@ -250,6 +315,17 @@ export function SupportList() {
       },
     },
     {
+      header: 'Assigned To',
+      render: (t) => (
+        <div>
+          <div className="text-xs font-medium text-wwi-text">{t.assignedTo || 'Unassigned'}</div>
+          {t.assignedToDesignation && (
+            <div className="text-[10px] text-wwi-muted">{t.assignedToDesignation}</div>
+          )}
+        </div>
+      ),
+    },
+    {
       header: 'Status',
       render: (t) => getStatusBadge(t.status, t.isCallRequest || t.type === 'call_request'),
     },
@@ -322,6 +398,24 @@ export function SupportList() {
                 <option value="in_progress">In Progress / Scheduled</option>
                 <option value="resolved">Resolved / Completed</option>
                 <option value="closed">Closed</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-wwi-muted">Assignee:</span>
+              <select
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+                className="bg-white border border-wwi-border rounded px-2.5 py-1 text-xs text-wwi-text focus:outline-none"
+              >
+                <option value="all">All Team</option>
+                <option value="mine">Assigned to Me</option>
+                <option value="unassigned">Unassigned</option>
+                {staffMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName || m.name || m.email}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -427,7 +521,7 @@ export function SupportList() {
               </div>
             )}
 
-            {/* Metadata Bar */}
+            {/* Metadata Bar & Responsible Member Assignment */}
             <div className="p-3 bg-wwi-surface rounded-lg border border-wwi-border grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
                 <span className="text-[10px] text-wwi-muted uppercase block">Status</span>
@@ -446,6 +540,30 @@ export function SupportList() {
                 <div className="mt-0.5 text-wwi-text">{formatDateKolkata(selectedTicket.createdAt, 'dd MMM, hh:mm')}</div>
               </div>
             </div>
+
+            {isExecutive && (
+              <div className="p-3 bg-white rounded-lg border border-wwi-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-semibold text-wwi-text block">Responsible Team Member</span>
+                  <span className="text-[11px] text-wwi-muted">
+                    {selectedTicket.assignedTo || 'Unassigned'}
+                    {selectedTicket.assignedToDesignation ? ` • ${selectedTicket.assignedToDesignation}` : ''}
+                  </span>
+                </div>
+                <select
+                  value={selectedTicket.assignedToUid || ''}
+                  onChange={(e) => handleAssignTicket(selectedTicket.id, e.target.value)}
+                  className="bg-white border border-wwi-border rounded px-2.5 py-1.5 text-xs text-wwi-text focus:outline-none"
+                >
+                  <option value="">Unassigned</option>
+                  {staffMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName || m.name || m.email} ({m.designation || m.title || m.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Description */}
             <div className="border border-wwi-border rounded-lg p-3.5 bg-white">

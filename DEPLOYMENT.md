@@ -34,7 +34,8 @@ In the Cloudflare dashboard under bucket `wwi-client-portal` > **Settings** > **
     "AllowedOrigins": [
       "http://localhost:3000",
       "https://*.vercel.app",
-      "https://portal.workwizards.in"
+      "https://wwimail.in",
+      "https://*.wwimail.in"
     ],
     "AllowedMethods": [
       "GET",
@@ -101,10 +102,10 @@ npx firebase-tools deploy --only firestore:indexes --project client-portal-9326
 - `R2_ENDPOINT`: `https://6c28b0e0827eba9ab14775371b708494.r2.cloudflarestorage.com`
 - `R2_ACCESS_KEY_ID`: `<your-generated-r2-access-key-id>`
 - `R2_SECRET_ACCESS_KEY`: `<your-generated-r2-secret-access-key>`
-- `APP_BASE_URL`: `https://portal.workwizards.in` (or your Vercel URL)
+- `APP_BASE_URL`: `https://wwimail.in` (or your Vercel URL)
 - `BOOTSTRAP_SECRET_KEY`: `<your-secure-random-token>`
 - `RESEND_API_KEY`: *(Optional for automated invitation email dispatch)*
-- `INVITATION_FROM_EMAIL`: `"Work Wizards Innovations <portal@workwizards.in>"`
+- `INVITATION_FROM_EMAIL`: `"Work Wizards Innovations <portal@wwimail.in>"`
 
 ---
 

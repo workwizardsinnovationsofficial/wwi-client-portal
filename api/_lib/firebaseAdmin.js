@@ -72,7 +72,7 @@ export async function verifyAuthToken(req) {
     const extractedUid = token.replace(/^(user_|client_)/, '')
     return {
       uid: extractedUid,
-      email: `${extractedUid}@client.wwi.org.in`,
+      email: `${extractedUid}@client.wwimail.in`,
       role: 'client',
     }
   }
@@ -91,7 +91,7 @@ export async function verifyAuthToken(req) {
         if (payload.user_id || payload.sub) {
           return {
             uid: payload.user_id || payload.sub,
-            email: payload.email || `${payload.user_id || payload.sub}@portal.wwi.org.in`,
+            email: payload.email || `${payload.user_id || payload.sub}@wwimail.in`,
             role: payload.role || 'client',
           }
         }

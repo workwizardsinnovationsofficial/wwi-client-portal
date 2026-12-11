@@ -37,13 +37,16 @@ import {
 
 export function ClientDetail() {
   const { clientId } = useParams()
-  const { user } = useAuth()
+  const { user, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [client, setClient] = useState(null)
   const [projects, setProjects] = useState([])
   const [invoices, setInvoices] = useState([])
   const [users, setUsers] = useState([])
+  const [staffMembers, setStaffMembers] = useState([])
+  const [assignedMemberIds, setAssignedMemberIds] = useState([])
+  const [savingTeam, setSavingTeam] = useState(false)
   const [internalNotes, setInternalNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -90,6 +93,7 @@ export function ClientDetail() {
           const data = orgSnap.data()
           setClient({ id: orgSnap.id, ...data })
           setInternalNotes(data.internalNotes || '')
+          setAssignedMemberIds(Array.isArray(data.assignedMemberIds) ? data.assignedMemberIds : [])
         }
       } catch (err) {
         showError(err.message)
@@ -123,10 +127,23 @@ export function ClientDetail() {
       setUsers(list)
     })
 
+    // 5. Fetch WWI staff members for client assignment
+    const unsubStaff = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = []
+      snap.forEach((d) => {
+        const u = d.data()
+        if (['super_admin', 'admin', 'team_member'].includes(u.role) || u.isStaff) {
+          list.push({ id: d.id, ...u })
+        }
+      })
+      setStaffMembers(list)
+    })
+
     return () => {
       unsubProjects()
       unsubInvoices()
       unsubUsers()
+      unsubStaff()
     }
   }, [clientId])
 
@@ -142,6 +159,32 @@ export function ClientDetail() {
       showError(err.message || 'Failed to save notes')
     } finally {
       setSavingNotes(false)
+    }
+  }
+
+  const handleSaveAssignedTeam = async () => {
+    setSavingTeam(true)
+    try {
+      const assignedTeam = staffMembers
+        .filter((s) => assignedMemberIds.includes(s.id))
+        .map((s) => ({
+          uid: s.id,
+          name: s.displayName || s.name || s.email,
+          email: s.email,
+          designation: s.designation || s.title || s.role,
+        }))
+
+      await updateDoc(doc(db, 'organizations', clientId), {
+        assignedMemberIds,
+        assignedTeam,
+        updatedAt: new Date().toISOString(),
+      })
+      setClient((prev) => (prev ? { ...prev, assignedMemberIds, assignedTeam } : prev))
+      showSuccess('Assigned WWI team members updated for this client.')
+    } catch (err) {
+      showError(err.message || 'Failed to update assigned team')
+    } finally {
+      setSavingTeam(false)
     }
   }
 
@@ -197,6 +240,7 @@ export function ClientDetail() {
           password: finalPassword,
         })
         setInviteData({ name: '', username: '', email: '', role: 'client', password: '' })
+        setSubmittingUser(false)
         return
       }
     } catch (apiErr) {
@@ -377,6 +421,67 @@ export function ClientDetail() {
           </div>
         </Card>
       </div>
+
+      {/* Assigned Responsible WWI Team Members */}
+      <Card
+        title="Assigned Responsible WWI Team Members"
+        subtitle="Assigned members receive responsibility for this client's details, projects, tickets, and concerns"
+      >
+        {staffMembers.length === 0 ? (
+          <div className="text-xs text-wwi-muted">
+            No WWI staff accounts found. Provision team members in{' '}
+            <Link to="/admin/team" className="underline font-medium text-wwi-text">
+              Team Management
+            </Link>
+            .
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {staffMembers.map((m) => {
+                const isSelected = assignedMemberIds.includes(m.id)
+                return (
+                  <label
+                    key={m.id}
+                    className={`flex items-start gap-2.5 p-2.5 rounded border text-xs cursor-pointer transition ${
+                      isSelected
+                        ? 'bg-wwi-surface border-wwi-dark'
+                        : 'bg-white border-wwi-border hover:bg-neutral-50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={!isExecutive}
+                      checked={isSelected}
+                      onChange={() => {
+                        setAssignedMemberIds((prev) =>
+                          prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                        )
+                      }}
+                      className="mt-0.5 rounded border-wwi-border"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-wwi-text truncate">
+                        {m.displayName || m.name || m.email}
+                      </div>
+                      <div className="text-[11px] text-wwi-muted truncate">
+                        {m.designation || m.title || m.role}
+                      </div>
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+            {isExecutive && (
+              <div className="flex justify-end">
+                <Button variant="primary" size="sm" icon={Save} loading={savingTeam} onClick={handleSaveAssignedTeam}>
+                  Save Team Assignment
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
 
       {/* Client Users */}
       <Card

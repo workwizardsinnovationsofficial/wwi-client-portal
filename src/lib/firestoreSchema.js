@@ -6,6 +6,7 @@ export const COLLECTIONS = {
   USERS: 'users',
   ORGANIZATIONS: 'organizations',
   PROJECTS: 'projects',
+  PROJECT_UPDATES: 'projectUpdates',
   CONTRACTS: 'contracts',
   MILESTONES: 'milestones',
   INVOICES: 'invoices',
@@ -17,6 +18,8 @@ export const COLLECTIONS = {
   SUBMISSIONS: 'submissions',
   NOTIFICATIONS: 'notifications',
   ACTIVITY_LOGS: 'activityLogs',
+  PASSWORD_RESET_REQUESTS: 'passwordResetRequests',
+  SYSTEM_SETTINGS: 'systemSettings',
 }
 
 export const ROLES = {
@@ -36,6 +39,13 @@ export const PROJECT_STATUSES = {
   IN_REVIEW: 'in_review',
   COMPLETED: 'completed',
   CANCELLED: 'cancelled',
+}
+
+export const PROJECT_HEALTH_STATUSES = {
+  ON_TRACK: 'on_track',
+  AT_RISK: 'at_risk',
+  DELAYED: 'delayed',
+  COMPLETED: 'completed',
 }
 
 export const INVOICE_STATUSES = {

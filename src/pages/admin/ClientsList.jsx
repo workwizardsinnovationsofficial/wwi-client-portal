@@ -14,6 +14,7 @@ import { TableSkeleton } from '../../components/common/LoadingSkeleton'
 import { formatDateKolkata } from '../../lib/utils'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
+import { isMemberAssignedToOrg } from '../../lib/permissions'
 import {
   Building2,
   Plus,
@@ -26,10 +27,11 @@ import {
 } from 'lucide-react'
 
 export function ClientsList() {
-  const { user } = useAuth()
+  const { user, userProfile, isExecutive } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [clients, setClients] = useState([])
+  const [staffMembers, setStaffMembers] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -40,7 +42,7 @@ export function ClientsList() {
   const [selectedOrgForInvite, setSelectedOrgForInvite] = useState(null)
   const [submitting, setSubmitting] = useState(false)
 
-  // Create Org Form State
+  // Create Org Form State (includes inline client portal login credentials)
   const [newOrg, setNewOrg] = useState({
     name: '',
     identifier: '',
@@ -49,7 +51,12 @@ export function ClientsList() {
     phone: '',
     address: '',
     gstin: '',
+    assignedMemberIds: [],
+    loginUsername: '',
+    loginEmail: '',
+    loginPassword: '',
   })
+  const [createdOrgCredentials, setCreatedOrgCredentials] = useState(null)
 
   // Invite User Form State
   const [inviteData, setInviteData] = useState({
@@ -73,10 +80,26 @@ export function ClientsList() {
       showError(err.message)
       setLoading(false)
     })
-    return () => unsub()
+
+    const unsubStaff = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = []
+      snap.forEach((d) => {
+        const u = d.data()
+        if (['super_admin', 'admin', 'team_member'].includes(u.role) || u.isStaff) {
+          list.push({ id: d.id, ...u })
+        }
+      })
+      setStaffMembers(list)
+    })
+
+    return () => {
+      unsub()
+      unsubStaff()
+    }
   }, [])
 
   const filteredClients = clients.filter((c) => {
+    if (!isExecutive && !isMemberAssignedToOrg(c, userProfile)) return false
     const matchesSearch =
       c.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       c.officialEmail?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -91,16 +114,90 @@ export function ClientsList() {
     setSubmitting(true)
     try {
       const code = newOrg.identifier || `WWI-ORG-${Math.random().toString(36).substring(2, 6).toUpperCase()}`
-      await addDoc(collection(db, 'organizations'), {
-        ...newOrg,
+      const assignedTeam = staffMembers
+        .filter((s) => newOrg.assignedMemberIds.includes(s.id))
+        .map((s) => ({
+          uid: s.id,
+          name: s.displayName || s.name || s.email,
+          email: s.email,
+          designation: s.designation || s.title || s.role,
+        }))
+
+      const orgDocRef = await addDoc(collection(db, 'organizations'), {
+        name: newOrg.name,
         identifier: code,
+        primaryContact: newOrg.primaryContact,
+        officialEmail: newOrg.officialEmail,
+        phone: newOrg.phone,
+        address: newOrg.address,
+        gstin: newOrg.gstin,
+        assignedMemberIds: newOrg.assignedMemberIds,
+        assignedTeam,
         status: 'active',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         createdBy: user?.email,
       })
-      showSuccess(`Client organization "${newOrg.name}" created successfully.`)
-      setCreateModalOpen(false)
+
+      // Provision the client's portal login credentials immediately
+      const loginEmail = (newOrg.loginEmail || newOrg.officialEmail || '').trim().toLowerCase()
+      const autoUsername =
+        (newOrg.loginUsername || '').trim().toLowerCase() ||
+        loginEmail.split('@')[0] ||
+        newOrg.primaryContact.toLowerCase().replace(/[^a-z0-9._-]/g, '.')
+      const loginPassword = (newOrg.loginPassword || '').trim() || `Client@${Math.random().toString(36).slice(-4).toUpperCase()}9`
+
+      let apiCreated = false
+      try {
+        const token = typeof user?.getIdToken === 'function' ? await user.getIdToken() : 'master_admin_session_token'
+        const res = await fetch('/api/clients/invite', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            organizationId: orgDocRef.id,
+            email: loginEmail,
+            username: autoUsername,
+            name: newOrg.primaryContact || newOrg.name,
+            role: 'client',
+            temporaryPassword: loginPassword,
+          }),
+        })
+        if (res.ok) apiCreated = true
+      } catch {
+        // Fallback to direct Firestore below
+      }
+
+      if (!apiCreated) {
+        const userUid = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+        await setDoc(doc(db, 'users', userUid), {
+          email: loginEmail,
+          username: autoUsername,
+          name: newOrg.primaryContact || newOrg.name,
+          displayName: newOrg.primaryContact || newOrg.name,
+          role: 'client',
+          organizationId: orgDocRef.id,
+          organizationName: newOrg.name,
+          isStaff: false,
+          invitedBy: user?.email || 'wwi-admin-9326',
+          invitedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          password: loginPassword,
+          temporaryPassword: loginPassword,
+          isSuspended: false,
+        })
+      }
+
+      showSuccess(`Client organization "${newOrg.name}" & login credentials created.`)
+      setCreatedOrgCredentials({
+        orgName: newOrg.name,
+        name: newOrg.primaryContact || newOrg.name,
+        username: autoUsername,
+        email: loginEmail,
+        password: loginPassword,
+      })
       setNewOrg({
         name: '',
         identifier: '',
@@ -109,6 +206,10 @@ export function ClientsList() {
         phone: '',
         address: '',
         gstin: '',
+        assignedMemberIds: [],
+        loginUsername: '',
+        loginEmail: '',
+        loginPassword: '',
       })
     } catch (err) {
       showError(err.message || 'Failed to create organization')
@@ -155,6 +256,7 @@ export function ClientsList() {
           password: finalPassword,
         })
         setInviteData({ name: '', username: '', email: '', role: 'client', password: '' })
+        setSubmitting(false)
         return
       }
     } catch (apiErr) {
@@ -202,14 +304,6 @@ export function ClientsList() {
     setTimeout(() => setCopiedField(null), 2000)
   }
 
-  const handleCopyLink = () => {
-    if (generatedInviteLink) {
-      navigator.clipboard.writeText(generatedInviteLink)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }
-  }
-
   const columns = [
     {
       header: 'Organization',
@@ -236,6 +330,27 @@ export function ClientsList() {
       ),
     },
     {
+      header: 'Assigned WWI Team',
+      render: (row) => {
+        const team = Array.isArray(row.assignedTeam) ? row.assignedTeam : []
+        if (team.length === 0) {
+          return <span className="text-[11px] text-neutral-400 italic">Unassigned</span>
+        }
+        return (
+          <div className="flex flex-wrap gap-1">
+            {team.slice(0, 2).map((t, i) => (
+              <Badge key={i} variant="neutral" size="xs">
+                {typeof t === 'string' ? t : t.name}
+              </Badge>
+            ))}
+            {team.length > 2 && (
+              <span className="text-[10px] text-wwi-muted">+{team.length - 2}</span>
+            )}
+          </div>
+        )
+      },
+    },
+    {
       header: 'Phone',
       accessor: 'phone',
       render: (row) => <span className="text-wwi-muted">{row.phone || '—'}</span>,
@@ -258,22 +373,22 @@ export function ClientsList() {
       header: 'Actions',
       cellClassName: 'text-right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
           <Button
             variant="outline"
-            size="sm"
+            size="xs"
             icon={UserPlus}
             onClick={(e) => {
               e.stopPropagation()
               setSelectedOrgForInvite(row)
+              setCreatedCredentials(null)
               setInviteModalOpen(true)
-              setGeneratedInviteLink('')
             }}
           >
             Invite User
           </Button>
           <Link to={`/admin/clients/${row.id}`}>
-            <Button variant="secondary" size="sm">
+            <Button variant="secondary" size="xs">
               Details
             </Button>
           </Link>
@@ -292,7 +407,10 @@ export function ClientsList() {
             variant="primary"
             size="sm"
             icon={Plus}
-            onClick={() => setCreateModalOpen(true)}
+            onClick={() => {
+              setCreatedOrgCredentials(null)
+              setCreateModalOpen(true)
+            }}
           >
             New Organization
           </Button>
@@ -340,14 +458,86 @@ export function ClientsList() {
         )}
       </Card>
 
-      {/* Create Organization Modal */}
+      {/* Create Organization + Client Credentials Modal */}
       <Modal
         isOpen={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        title="Add Client Organization"
-        description="Register a new enterprise client entity. You can assign projects and invite users after creation."
+        onClose={() => {
+          setCreateModalOpen(false)
+          setCreatedOrgCredentials(null)
+        }}
+        title="Add Client Organization & Portal Login"
+        description="Register the client entity and assign their portal login credentials in one step."
+        maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleCreateOrganization} className="space-y-4">
+        {createdOrgCredentials ? (
+          <div className="space-y-4">
+            <div className="p-4 bg-neutral-100 border border-neutral-300 rounded-lg text-xs space-y-3">
+              <div className="flex items-center gap-2 text-neutral-900 font-bold">
+                <Check className="w-4 h-4 text-neutral-900" />
+                <span>Client Organization & Login Created</span>
+              </div>
+              <p className="text-neutral-700 leading-relaxed">
+                Share these credentials with <strong>{createdOrgCredentials.orgName}</strong> so they can sign in at{' '}
+                <span className="font-mono underline">{(import.meta.env.VITE_APP_BASE_URL || window.location.origin)}/login</span>:
+              </p>
+
+              <div className="bg-white border border-neutral-200 rounded-md p-3 space-y-2 font-mono text-[12px]">
+                <div className="flex items-center justify-between py-1 border-b border-neutral-100">
+                  <span className="text-wwi-muted font-sans text-xs">Username:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-wwi-dark">{createdOrgCredentials.username}</span>
+                    <button type="button" onClick={() => handleCopyText(createdOrgCredentials.username, 'org_u')} className="text-neutral-500 hover:text-black">
+                      {copiedField === 'org_u' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-neutral-100">
+                  <span className="text-wwi-muted font-sans text-xs">Email:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-wwi-text">{createdOrgCredentials.email}</span>
+                    <button type="button" onClick={() => handleCopyText(createdOrgCredentials.email, 'org_e')} className="text-neutral-500 hover:text-black">
+                      {copiedField === 'org_e' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between py-1">
+                  <span className="text-wwi-muted font-sans text-xs">Password:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-neutral-900 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-300">{createdOrgCredentials.password}</span>
+                    <button type="button" onClick={() => handleCopyText(createdOrgCredentials.password, 'org_p')} className="text-neutral-500 hover:text-black">
+                      {copiedField === 'org_p' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                icon={copiedField === 'org_all' ? Check : Copy}
+                onClick={() => {
+                  const base = import.meta.env.VITE_APP_BASE_URL || window.location.origin
+                  const text = `WWI Client Portal Access (${createdOrgCredentials.orgName}):\nLogin URL: ${base}/login\nUsername: ${createdOrgCredentials.username}\nEmail: ${createdOrgCredentials.email}\nPassword: ${createdOrgCredentials.password}`
+                  handleCopyText(text, 'org_all')
+                }}
+              >
+                {copiedField === 'org_all' ? 'Copied All' : 'Copy All Details'}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreateModalOpen(false)
+                  setCreatedOrgCredentials(null)
+                }}
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+        <form onSubmit={handleCreateOrganization} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <Input
             label="Organization Legal Name"
             required
@@ -386,33 +576,121 @@ export function ClientsList() {
               required
               placeholder="contact@company.com"
               value={newOrg.officialEmail}
-              onChange={(e) => setNewOrg({ ...newOrg, officialEmail: e.target.value })}
+              onChange={(e) => {
+                const emailVal = e.target.value
+                setNewOrg((prev) => ({
+                  ...prev,
+                  officialEmail: emailVal,
+                  loginEmail: prev.loginEmail === prev.officialEmail || !prev.loginEmail ? emailVal : prev.loginEmail,
+                  loginUsername: prev.loginUsername ? prev.loginUsername : (emailVal.split('@')[0] || ''),
+                }))
+              }}
             />
           </div>
 
-          <Input
-            label="Contact Number"
-            placeholder="+91 98450 12345"
-            value={newOrg.phone}
-            onChange={(e) => setNewOrg({ ...newOrg, phone: e.target.value })}
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Contact Number"
+              placeholder="+91 98450 12345"
+              value={newOrg.phone}
+              onChange={(e) => setNewOrg({ ...newOrg, phone: e.target.value })}
+            />
 
-          <Input
-            label="Registered Business Address"
-            placeholder="Floor, Building, City, State, PIN"
-            value={newOrg.address}
-            onChange={(e) => setNewOrg({ ...newOrg, address: e.target.value })}
-          />
+            <Input
+              label="Registered Business Address"
+              placeholder="Floor, Building, City, State, PIN"
+              value={newOrg.address}
+              onChange={(e) => setNewOrg({ ...newOrg, address: e.target.value })}
+            />
+          </div>
+
+          {/* Client Portal Login Credentials Section */}
+          <div className="border border-neutral-300 rounded-lg p-3.5 bg-neutral-50 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-wwi-text">
+                Client Portal Login Credentials
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setNewOrg((prev) => ({
+                    ...prev,
+                    loginPassword: `Client@${Math.random().toString(36).slice(-4).toUpperCase()}9`,
+                  }))
+                }
+                className="text-[11px] text-neutral-600 hover:text-black underline"
+              >
+                Auto-generate Password
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input
+                label="Portal Username *"
+                required
+                placeholder="e.g. rajesh_apex"
+                value={newOrg.loginUsername}
+                onChange={(e) => setNewOrg({ ...newOrg, loginUsername: e.target.value })}
+              />
+              <Input
+                label="Login Email *"
+                type="email"
+                required
+                placeholder="client@company.com"
+                value={newOrg.loginEmail}
+                onChange={(e) => setNewOrg({ ...newOrg, loginEmail: e.target.value })}
+              />
+              <Input
+                label="Assigned Password *"
+                required
+                placeholder="e.g. Client@2026"
+                value={newOrg.loginPassword}
+                onChange={(e) => setNewOrg({ ...newOrg, loginPassword: e.target.value })}
+              />
+            </div>
+          </div>
+
+          {staffMembers.length > 0 && (
+            <div className="border border-wwi-border rounded-lg p-3 bg-neutral-50/70 space-y-2">
+              <span className="text-xs font-semibold text-wwi-text block">
+                Assign Responsible WWI Team Members
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-28 overflow-y-auto">
+                {staffMembers.map((m) => (
+                  <label key={m.id} className="flex items-center gap-1.5 text-[11px] text-wwi-text cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newOrg.assignedMemberIds.includes(m.id)}
+                      onChange={() => {
+                        const exists = newOrg.assignedMemberIds.includes(m.id)
+                        setNewOrg({
+                          ...newOrg,
+                          assignedMemberIds: exists
+                            ? newOrg.assignedMemberIds.filter((id) => id !== m.id)
+                            : [...newOrg.assignedMemberIds, m.id],
+                        })
+                      }}
+                      className="rounded border-wwi-border"
+                    />
+                    <span className="truncate">
+                      {m.displayName || m.name || m.email} ({m.designation || m.title || m.role})
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="pt-3 border-t border-wwi-border flex items-center justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
-              Create Organization
+              Create Organization & Login
             </Button>
           </div>
         </form>
+        )}
       </Modal>
 
       {/* Invite / Assign Client Login Modal */}

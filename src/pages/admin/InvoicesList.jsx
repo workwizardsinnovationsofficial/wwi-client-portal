@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { collection, onSnapshot, addDoc, updateDoc, doc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { PageHeader } from '../../components/common/PageHeader'
@@ -38,13 +38,16 @@ import {
 export function InvoicesList() {
   const { user, userProfile } = useAuth()
   const { showSuccess, showError } = useToast()
+  const [searchParams] = useSearchParams()
 
   const [invoices, setInvoices] = useState([])
   const [organizations, setOrganizations] = useState([])
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState(() =>
+    searchParams.get('filter') === 'proof_uploaded' ? 'pending_verification' : 'all'
+  )
 
   // Modals state
   const [createModalOpen, setCreateModalOpen] = useState(false)
@@ -232,6 +235,7 @@ export function InvoicesList() {
           paymentReference: '',
           notes: '',
         })
+        setSubmitting(false)
         return
       }
     } catch (apiErr) {
@@ -283,15 +287,38 @@ export function InvoicesList() {
     setSubmitting(true)
     try {
       const total = Number(inv.totalAmount || inv.total || 0)
+      const nowIso = new Date().toISOString()
+      const existingPayments = Array.isArray(inv.payments) ? [...inv.payments] : []
+      existingPayments.push({
+        paymentId: `PAY-VER-${Date.now()}`,
+        amount: Number(inv.paymentProofAmount || inv.balanceDue || total),
+        date: inv.paymentProofDate || nowIso.split('T')[0],
+        mode: inv.paymentProofMode || 'BANK_TRANSFER',
+        reference: inv.paymentProofReference || '',
+        notes: 'Verified from client payment proof',
+        recordedBy: user?.uid || 'wwi-admin',
+        recordedAt: nowIso,
+      })
+
+      const auditTrail = Array.isArray(inv.auditHistory) ? [...inv.auditHistory] : []
+      auditTrail.push({
+        action: 'PAYMENT_PROOF_VERIFIED',
+        actor: user?.email || 'admin@wwi.org.in',
+        amount: total,
+        timestamp: nowIso,
+      })
+
       await updateDoc(doc(db, 'invoices', inv.id), {
         status: 'paid',
         amountPaid: total,
         balanceDue: 0,
-        paidAt: new Date().toISOString(),
+        paidAt: nowIso,
+        payments: existingPayments,
+        auditHistory: auditTrail,
         verifiedBy: user?.email || 'admin@wwi.org.in',
         verifiedByName: userProfile?.displayName || userProfile?.name || 'WWI Admin',
-        paymentVerifiedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        paymentVerifiedAt: nowIso,
+        updatedAt: nowIso,
       })
 
       showSuccess(`Payment verified! Invoice ${inv.invoiceNumber} recorded as PAID.`)
@@ -356,9 +383,11 @@ export function InvoicesList() {
     }
   }
 
-  const pendingVerificationInvoices = invoices.filter(
-    (i) => i.status === 'payment_submitted' || (i.paymentProofUploadedAt && i.status !== 'paid')
-  )
+  const hasPendingProof = (i) =>
+    i.status === 'payment_submitted' ||
+    (Boolean(i.paymentProofUploadedAt) && i.status !== 'paid' && i.status !== 'payment_rejected')
+
+  const pendingVerificationInvoices = invoices.filter(hasPendingProof)
 
   const filteredInvoices = invoices.filter((i) => {
     const matchesSearch =
@@ -370,7 +399,7 @@ export function InvoicesList() {
     let matchesStatus = true
     if (statusFilter === 'all') matchesStatus = true
     else if (statusFilter === 'pending_verification') {
-      matchesStatus = i.status === 'payment_submitted' || (i.paymentProofUploadedAt && i.status !== 'paid')
+      matchesStatus = hasPendingProof(i)
     } else {
       matchesStatus = i.status === statusFilter
     }
@@ -391,7 +420,7 @@ export function InvoicesList() {
         <div>
           <div className="flex items-center gap-1.5">
             <span className="font-mono font-semibold text-wwi-text">{inv.invoiceNumber}</span>
-            {(inv.status === 'payment_submitted' || (inv.paymentProofUploadedAt && inv.status !== 'paid')) && (
+            {(inv.status === 'payment_submitted' || (inv.paymentProofUploadedAt && inv.status !== 'paid' && inv.status !== 'payment_rejected')) && (
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" title="Payment proof uploaded awaiting verification" />
             )}
           </div>
@@ -446,7 +475,7 @@ export function InvoicesList() {
       header: 'Actions',
       cellClassName: 'text-right',
       render: (inv) => {
-        const isPendingVerification = inv.status === 'payment_submitted' || (inv.paymentProofUploadedAt && inv.status !== 'paid')
+        const isPendingVerification = hasPendingProof(inv)
 
         return (
           <div className="flex items-center justify-end gap-1.5">

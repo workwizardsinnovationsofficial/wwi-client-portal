@@ -25,6 +25,7 @@ export function ClientProjectDetail() {
   const [project, setProject] = useState(null)
   const [milestones, setMilestones] = useState([])
   const [deliverables, setDeliverables] = useState([])
+  const [updates, setUpdates] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -58,10 +59,24 @@ export function ClientProjectDetail() {
       setDeliverables(list)
     })
 
+    // 4. Fetch client-visible structured project updates
+    const qUpdates = query(
+      collection(db, 'projectUpdates'),
+      where('projectId', '==', projectId),
+      where('visibility', '==', 'client_visible')
+    )
+    const unsubUpdates = onSnapshot(qUpdates, (snap) => {
+      const list = []
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }))
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      setUpdates(list)
+    })
+
     return () => {
       unsubProject()
       unsubMilestones()
       unsubDeliverables()
+      unsubUpdates()
     }
   }, [projectId])
 
@@ -98,7 +113,7 @@ export function ClientProjectDetail() {
         }
         actions={
           <div className="flex items-center gap-2">
-            <Link to="/portal/messages">
+            <Link to={`/portal/messages?projectId=${projectId}`}>
               <Button variant="secondary" size="sm" icon={MessageSquare}>
                 Chat with Team
               </Button>
@@ -115,6 +130,79 @@ export function ClientProjectDetail() {
       {/* Main Roadmap & Milestones */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {/* Structured Engineering Updates Timeline */}
+          <Card
+            title={`Detailed Progress Updates (${updates.length})`}
+            subtitle="Sprint summaries, completed deliverables, in-progress work, and action items"
+            noPadding
+          >
+            <div className="divide-y divide-wwi-border">
+              {updates.map((upd) => (
+                <div key={upd.id} className="p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-wwi-text">{upd.sprintOrPhase}</span>
+                      <Badge
+                        variant={
+                          upd.healthStatus === 'at_risk'
+                            ? 'warning'
+                            : upd.healthStatus === 'delayed'
+                              ? 'danger'
+                              : 'success'
+                        }
+                        size="xs"
+                      >
+                        {(upd.healthStatus || 'on_track').replace('_', ' ').toUpperCase()}
+                      </Badge>
+                    </div>
+                    <span className="text-[11px] text-wwi-muted">
+                      {upd.authorName} • {formatDateKolkata(upd.createdAt, 'dd MMM yyyy, hh:mm a')}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-wwi-text bg-wwi-surface p-2.5 rounded border border-wwi-border leading-relaxed">
+                    {upd.summary}
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                    {upd.completedWork && (
+                      <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/40">
+                        <div className="font-semibold text-emerald-900 mb-1">Completed</div>
+                        <div className="text-emerald-950 whitespace-pre-wrap">{upd.completedWork}</div>
+                      </div>
+                    )}
+                    {upd.inProgressWork && (
+                      <div className="p-2.5 rounded border border-blue-200 bg-blue-50/40">
+                        <div className="font-semibold text-blue-900 mb-1">In Progress</div>
+                        <div className="text-blue-950 whitespace-pre-wrap">{upd.inProgressWork}</div>
+                      </div>
+                    )}
+                    {upd.upcomingWork && (
+                      <div className="p-2.5 rounded border border-neutral-200 bg-neutral-50">
+                        <div className="font-semibold text-wwi-text mb-1">Upcoming / Next</div>
+                        <div className="text-neutral-700 whitespace-pre-wrap">{upd.upcomingWork}</div>
+                      </div>
+                    )}
+                  </div>
+
+                  {upd.blockers && upd.blockers.toLowerCase() !== 'none' && (
+                    <div className="p-2.5 rounded border border-amber-200 bg-amber-50/60 text-[11px] text-amber-950">
+                      <span className="font-semibold">
+                        Blocker {upd.blockerOwner && upd.blockerOwner !== 'none' ? `(${upd.blockerOwner.toUpperCase()} Action)` : ''}:{' '}
+                      </span>
+                      {upd.blockers}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {updates.length === 0 && (
+                <div className="p-6 text-center text-xs text-wwi-muted">
+                  Detailed sprint updates will appear here as the engineering team publishes checkpoints.
+                </div>
+              )}
+            </div>
+          </Card>
+
           {/* Milestone Delivery Timeline */}
           <Card
             title="Project Milestones & Deliverables Roadmap"
