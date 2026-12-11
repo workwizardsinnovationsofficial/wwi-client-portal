@@ -13,8 +13,8 @@ import { Modal } from '../../components/common/Modal'
 import { TableSkeleton } from '../../components/common/LoadingSkeleton'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
-import { isMemberAssignedToProject } from '../../lib/permissions'
-import { FolderKanban, Plus, Search, ExternalLink, Calendar, Users, Sliders } from 'lucide-react'
+import { isMemberAssignedToProject, canEditProjectDetails } from '../../lib/permissions'
+import { FolderKanban, Plus, Search, ExternalLink, Calendar, Users, Sliders, Edit3 } from 'lucide-react'
 
 export function ProjectsList() {
   const { user, userProfile, isExecutive } = useAuth()
@@ -41,6 +41,90 @@ export function ProjectsList() {
     blockers: '',
   })
   const [updatingProgress, setUpdatingProgress] = useState(false)
+
+  // Edit project details modal state
+  const [editModalOpen, setEditModalOpen] = useState(false)
+  const [selectedProjectForEdit, setSelectedProjectForEdit] = useState(null)
+  const [editForm, setEditForm] = useState({
+    name: '',
+    code: '',
+    organizationId: '',
+    category: 'Enterprise Software',
+    contractRef: '',
+    description: '',
+    startDate: '',
+    targetCompletionDate: '',
+    projectOwner: '',
+    status: 'planning',
+    healthStatus: 'on_track',
+    completionPercentage: 0,
+  })
+  const [savingEdit, setSavingEdit] = useState(false)
+
+  const handleOpenEditModal = (p) => {
+    setSelectedProjectForEdit(p)
+    setEditForm({
+      name: p.name || '',
+      code: p.code || '',
+      organizationId: p.organizationId || '',
+      category: p.category || 'Enterprise Software',
+      contractRef: p.contractRef || '',
+      description: p.description || '',
+      startDate: p.startDate || '',
+      targetCompletionDate: p.targetCompletionDate || '',
+      projectOwner: p.projectOwner || '',
+      status: p.status || 'planning',
+      healthStatus: p.healthStatus || 'on_track',
+      completionPercentage: p.completionPercentage || 0,
+    })
+    setEditModalOpen(true)
+  }
+
+  const handleSaveProjectEdit = async (e) => {
+    e.preventDefault()
+    if (!selectedProjectForEdit) return
+    setSavingEdit(true)
+
+    try {
+      const selectedOrg = organizations.find((o) => o.id === editForm.organizationId)
+      const matchedLead = staffMembers.find(
+        (s) => (s.displayName || s.name || s.email) === editForm.projectOwner
+      )
+      const pct = Math.min(100, Math.max(0, Number(editForm.completionPercentage) || 0))
+      const finalStatus = pct === 100 ? 'completed' : editForm.status
+
+      const updatePayload = {
+        name: editForm.name.trim(),
+        code: editForm.code.trim() || selectedProjectForEdit.code || 'PRJ',
+        organizationId: editForm.organizationId || selectedProjectForEdit.organizationId || '',
+        organizationName: selectedOrg?.name || selectedProjectForEdit.organizationName || 'Client Org',
+        category: editForm.category.trim() || 'Enterprise Software',
+        contractRef: editForm.contractRef.trim(),
+        description: editForm.description.trim(),
+        startDate: editForm.startDate,
+        targetCompletionDate: editForm.targetCompletionDate,
+        projectOwner: editForm.projectOwner.trim(),
+        status: finalStatus,
+        healthStatus: pct === 100 ? 'completed' : editForm.healthStatus,
+        completionPercentage: pct,
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || 'wwi-admin',
+      }
+
+      if (matchedLead) {
+        updatePayload.projectOwnerId = matchedLead.id
+      }
+
+      await updateDoc(doc(db, 'projects', selectedProjectForEdit.id), updatePayload)
+      showSuccess(`Project "${editForm.name}" updated successfully.`)
+      setEditModalOpen(false)
+      setSelectedProjectForEdit(null)
+    } catch (err) {
+      showError(err.message || 'Failed to update project details')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
 
   const handleOpenProgressModal = (p) => {
     setSelectedProjectForProgress(p)
@@ -262,26 +346,44 @@ export function ProjectsList() {
     {
       header: 'Actions',
       cellClassName: 'text-right',
-      render: (p) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <Button
-            variant="outline"
-            size="xs"
-            icon={Sliders}
-            onClick={(e) => {
-              e.stopPropagation()
-              handleOpenProgressModal(p)
-            }}
-          >
-            Progress
-          </Button>
-          <Link to={`/admin/projects/${p.id}`}>
-            <Button variant="secondary" size="xs">
-              Details
-            </Button>
-          </Link>
-        </div>
-      ),
+      render: (p) => {
+        const canEdit = canEditProjectDetails(p, orgMap, userProfile)
+        return (
+          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+            {canEdit && (
+              <>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  icon={Edit3}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleOpenEditModal(p)
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  icon={Sliders}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleOpenProgressModal(p)
+                  }}
+                >
+                  Progress
+                </Button>
+              </>
+            )}
+            <Link to={`/admin/projects/${p.id}`}>
+              <Button variant="secondary" size="xs">
+                Details
+              </Button>
+            </Link>
+          </div>
+        )
+      },
     },
   ]
 
@@ -528,6 +630,152 @@ export function ProjectsList() {
             </Button>
             <Button type="submit" variant="primary" loading={updatingProgress}>
               Save Progress Updates
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Project Details Modal */}
+      <Modal
+        isOpen={editModalOpen}
+        onClose={() => {
+          setEditModalOpen(false)
+          setSelectedProjectForEdit(null)
+        }}
+        title={`Edit Project Details: ${selectedProjectForEdit?.name || ''}`}
+        description="Update project metadata, client organization, dates, lead, status, and scope."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleSaveProjectEdit} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+          <Input
+            label="Project Name"
+            required
+            value={editForm.name}
+            onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Project Code"
+              required
+              value={editForm.code}
+              onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
+            />
+            <Select
+              label="Client Organization"
+              required
+              value={editForm.organizationId}
+              onChange={(e) => setEditForm({ ...editForm, organizationId: e.target.value })}
+              options={organizations.map((org) => ({
+                value: org.id,
+                label: org.name,
+              }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Category"
+              value={editForm.category}
+              onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+            />
+            <Input
+              label="Contract Reference"
+              placeholder="e.g. WWI-CTR-2026-088"
+              value={editForm.contractRef}
+              onChange={(e) => setEditForm({ ...editForm, contractRef: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-wwi-text block mb-1">Detailed Scope / Description</label>
+            <textarea
+              rows={3}
+              value={editForm.description}
+              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+              className="w-full bg-white border border-wwi-border rounded p-2.5 text-xs text-wwi-text focus:outline-none focus:border-wwi-dark"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Start Date"
+              type="date"
+              value={editForm.startDate}
+              onChange={(e) => setEditForm({ ...editForm, startDate: e.target.value })}
+            />
+            <Input
+              label="Target Completion Date"
+              type="date"
+              value={editForm.targetCompletionDate}
+              onChange={(e) => setEditForm({ ...editForm, targetCompletionDate: e.target.value })}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {staffMembers.length > 0 ? (
+              <Select
+                label="Project Lead / Owner"
+                value={editForm.projectOwner}
+                onChange={(e) => setEditForm({ ...editForm, projectOwner: e.target.value })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...staffMembers.map((s) => ({
+                    value: s.displayName || s.name || s.email,
+                    label: `${s.displayName || s.name || s.email}`,
+                  })),
+                ]}
+              />
+            ) : (
+              <Input
+                label="Project Lead / Owner"
+                value={editForm.projectOwner}
+                onChange={(e) => setEditForm({ ...editForm, projectOwner: e.target.value })}
+              />
+            )}
+
+            <Select
+              label="Status"
+              value={editForm.status}
+              onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+              options={[
+                { value: 'planning', label: 'Planning' },
+                { value: 'in_progress', label: 'In Progress' },
+                { value: 'in_review', label: 'In Review' },
+                { value: 'completed', label: 'Completed' },
+                { value: 'on_hold', label: 'On Hold' },
+                { value: 'cancelled', label: 'Cancelled' },
+              ]}
+            />
+
+            <Select
+              label="Health Status"
+              value={editForm.healthStatus}
+              onChange={(e) => setEditForm({ ...editForm, healthStatus: e.target.value })}
+              options={[
+                { value: 'on_track', label: 'On Track' },
+                { value: 'at_risk', label: 'At Risk' },
+                { value: 'delayed', label: 'Delayed' },
+                { value: 'completed', label: 'Completed' },
+              ]}
+            />
+          </div>
+
+          <Input
+            label="Completion Percentage (0-100)"
+            type="number"
+            min="0"
+            max="100"
+            value={editForm.completionPercentage}
+            onChange={(e) => setEditForm({ ...editForm, completionPercentage: Number(e.target.value) })}
+          />
+
+          <div className="pt-3 border-t border-wwi-border flex items-center justify-end gap-2">
+            <Button variant="secondary" onClick={() => setEditModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingEdit}>
+              Save Project Details
             </Button>
           </div>
         </form>

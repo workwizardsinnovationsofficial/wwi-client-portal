@@ -127,6 +127,56 @@ export function ClientProjectDetail() {
         }
       />
 
+      {/* Project Scope & Details Overview */}
+      <Card title="Project Details & Scope">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div>
+            <span className="text-wwi-muted block mb-0.5">Category & Code:</span>
+            <span className="font-semibold text-wwi-text">{project.category || 'Software'}</span>
+            <span className="font-mono text-wwi-muted ml-1.5">({project.code || 'PRJ'})</span>
+          </div>
+          <div>
+            <span className="text-wwi-muted block mb-0.5">Project Lead:</span>
+            <span className="font-semibold text-wwi-text">{project.projectOwner || 'WWI Engineering Lead'}</span>
+          </div>
+          <div>
+            <span className="text-wwi-muted block mb-0.5">Timeline:</span>
+            <span className="text-wwi-text">
+              {project.startDate ? formatDateKolkata(project.startDate, 'dd MMM yyyy') : 'TBD'} →{' '}
+              {project.targetCompletionDate ? formatDateKolkata(project.targetCompletionDate, 'dd MMM yyyy') : 'TBD'}
+            </span>
+          </div>
+          <div>
+            <span className="text-wwi-muted block mb-0.5">Health & Contract:</span>
+            <span className="text-wwi-text font-medium capitalize">
+              {(project.healthStatus || 'on_track').replace('_', ' ')} • {project.contractRef || 'Active MSA'}
+            </span>
+          </div>
+          {project.description && (
+            <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-wwi-border">
+              <span className="text-wwi-muted block mb-1">Scope Overview:</span>
+              <p className="text-wwi-text leading-relaxed whitespace-pre-wrap">{project.description}</p>
+            </div>
+          )}
+          {(project.nextActions || (project.blockers && project.blockers.toLowerCase() !== 'none')) && (
+            <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-wwi-border">
+              {project.nextActions && (
+                <div className="p-2.5 rounded bg-wwi-surface border border-wwi-border">
+                  <span className="font-semibold text-wwi-text block mb-0.5">Next Actions:</span>
+                  <span className="text-neutral-700">{project.nextActions}</span>
+                </div>
+              )}
+              {project.blockers && project.blockers.toLowerCase() !== 'none' && (
+                <div className="p-2.5 rounded bg-amber-50 border border-amber-200">
+                  <span className="font-semibold text-amber-900 block mb-0.5">Current Blockers:</span>
+                  <span className="text-amber-950">{project.blockers}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+
       {/* Main Roadmap & Milestones */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">

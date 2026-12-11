@@ -150,3 +150,18 @@ export function isMemberAssignedToTicket(ticket, orgMap, userProfile) {
 export function isStaffRole(role) {
   return IS_ADMIN_ROLE(role)
 }
+
+export function canEditProjectDetails(project, orgMap, userProfile) {
+  if (!project || !userProfile) return false
+  if (IS_EXECUTIVE_ADMIN(userProfile.role)) return true
+  if (!hasModuleAccess(userProfile, 'projects')) return false
+
+  const ids = getStaffIdentifiers(userProfile)
+  if (Array.isArray(project.editAccessMemberIds)) {
+    const editIds = project.editAccessMemberIds.map((x) => String(x).toLowerCase().trim())
+    return editIds.some((id) => ids.includes(id))
+  }
+
+  return isMemberAssignedToProject(project, orgMap, userProfile)
+}
+

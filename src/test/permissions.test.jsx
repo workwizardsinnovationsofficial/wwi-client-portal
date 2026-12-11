@@ -6,6 +6,7 @@ import {
   isMemberAssignedToOrg,
   isMemberAssignedToProject,
   isMemberAssignedToTicket,
+  canEditProjectDetails,
 } from '../lib/permissions'
 
 describe('Role-Based Access Control (RBAC) & Organization Isolation', () => {
@@ -97,5 +98,30 @@ describe('Role-Based Access Control (RBAC) & Organization Isolation', () => {
 
     expect(isMemberAssignedToTicket(ticketApex, orgMap, memberA)).toBe(true)
     expect(isMemberAssignedToTicket(ticketApex, orgMap, memberB)).toBe(false)
+  })
+
+  it('controls project detail edit access for admins, permitted editors, and unassigned members', () => {
+    const admin = { uid: 'u-admin', role: ROLES.SUPER_ADMIN }
+    const editorMember = { uid: 'u-editor', role: 'team_member', portalAccess: ['projects'] }
+    const viewOnlyMember = { uid: 'u-viewer', role: 'team_member', portalAccess: ['projects'] }
+    const noProjectsMember = { uid: 'u-no-mod', role: 'team_member', portalAccess: ['support'] }
+
+    const org = { id: 'org-1', assignedMemberIds: ['u-editor', 'u-viewer'] }
+    const orgMap = { 'org-1': org }
+    const restrictedProject = {
+      id: 'proj-1',
+      organizationId: 'org-1',
+      editAccessMemberIds: ['u-editor'],
+    }
+    const defaultAssignedProject = {
+      id: 'proj-2',
+      organizationId: 'org-1',
+    }
+
+    expect(canEditProjectDetails(restrictedProject, orgMap, admin)).toBe(true)
+    expect(canEditProjectDetails(restrictedProject, orgMap, editorMember)).toBe(true)
+    expect(canEditProjectDetails(restrictedProject, orgMap, viewOnlyMember)).toBe(false)
+    expect(canEditProjectDetails(restrictedProject, orgMap, noProjectsMember)).toBe(false)
+    expect(canEditProjectDetails(defaultAssignedProject, orgMap, viewOnlyMember)).toBe(true)
   })
 })
